@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Automatizar el BNG: RADIUS, políticas y configuración como código</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Cómo se construye el software que gestiona los BNG de un operador: el servidor RADIUS y su base de suscriptores, los atributos de cada fabricante, el servicio que convierte las órdenes del negocio en RADIUS y CoA, la contabilidad, la configuración del BNG como código con plantillas, NETCONF y gNMI, y la escala, la seguridad, las pruebas y la operación de todo eso.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="index">
+<header class="topbar"><a class="brand" href="index.html"><b>Automatizar</b> el BNG</a><span class="eyebrow">Curso visual e interactivo · Telco</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+
+<header class="hero">
+  <span class="eyebrow">Curso visual e interactivo · Telco</span>
+  <h1>El BNG casi no se toca: lo que cambia todos los días vive en RADIUS</h1>
+  <p class="lede">En la OLT, dar de alta a un cliente es cambiar la configuración del equipo; en el BNG, no. La configuración del BNG (pools, perfiles de velocidad, CGNAT, redundancia) cambia unas pocas veces al año, mientras que el alta, el corte por falta de pago, la reconexión y el cambio de plan ocurren cientos de veces al día en RADIUS y se aplican en caliente con CoA. Este curso enseña a diseñar, construir, probar y operar los dos programas: el que decide sobre cada sesión y el que mantiene la configuración del BNG como código.</p>
+</header>
+
+<section>
+  <h2>Cómo usar este curso</h2>
+  <div class="prose">
+    <p><b>Estado.</b> El curso está en preparación. La <a href="temario.html">tabla de contenido</a> ya tiene los 16 capítulos con sus secciones y sus laboratorios, y está en revisión.</p>
+    <p><b>Para quién es.</b> Desarrolladores y equipos de sistemas o de automatización de un operador de telecomunicaciones. Hay código en Python, arquitectura y pruebas, pero cada idea entra por una analogía y un diagrama. Se da por sabido qué es un BNG, PPPoE, IPoE, RADIUS, CoA, un pool, una política de velocidad y CGNAT: está en «BNG: la puerta de banda ancha», y aquí cada concepto se resume en una línea con su enlace. Conviene saber Python básico («Programación en Python») y qué es una API («Backend y APIs»).</p>
+    <p><b>Cómo está hecho.</b> Fibra Ejemplo, el operador ficticio de los cursos de BNG y OLT, conecta el barrio Las Acacias: 512 casas con planes de 200 y 500 Mbps. A lo largo del curso se le construye el software que da de alta, corta, reconecta y cambia de plan a esos clientes, y el repositorio que guarda la configuración de sus BNG. Los laboratorios corren en la página: respondes como servidor RADIUS, armas un Access-Accept byte por byte, mandas un CoA y ves la sesión cambiar, renderizas una plantilla y miras el diff, y provocas una avalancha de autenticaciones con y sin límites. FreeRADIUS, las herramientas de automatización y las plataformas de gestión de proveedores de Internet aparecen solo como ejemplos públicos del mercado.</p>
+  </div>
+</section>
+
+<details class="stage" id="temario" open><summary><h2><span class="pn">Empieza aquí</span> Tabla de contenido</h2></summary>
+  <div class="mods">
+    <a class="mod" href="temario.html"><span class="n">≡</span><b>Tabla de contenido</b><p>Cada capítulo con sus secciones y sus laboratorios.</p></a>
+  </div>
+</details>
+
+<details class="stage" id="parte-1" open><summary><h2><span class="pn">Parte 1</span> El mapa</h2><span class="cuenta" data-etapa-cuenta="1"></span></summary>
+  <div class="mods">
+    <div class="mod soon" data-id="lo-que-cambia-y-lo-que-no"><span class="n">01</span><b>Lo que cambia cada día y lo que cambia cada año</b><p>Por qué el BNG se gestiona distinto de la OLT: la configuración del equipo casi no se mueve, y lo que cambia por cliente vive en RADIUS y en la capa de políticas.</p></div>
+    <div class="mod soon" data-id="el-recorrido-de-una-orden"><span class="n">02</span><b>El recorrido de una orden: del BSS a la sesión del cliente</b><p>La arquitectura completa: quién es dueño de cada dato, por dónde viaja una orden de corte y qué pieza de software la convierte en un cambio en la red.</p></div>
+  </div>
+</details>
+
+<details class="stage" id="parte-2" open><summary><h2><span class="pn">Parte 2</span> El servidor RADIUS</h2><span class="cuenta" data-etapa-cuenta="2"></span></summary>
+  <div class="mods">
+    <div class="mod soon" data-id="radius-en-bytes"><span class="n">03</span><b>RADIUS en bytes: un servidor mínimo en Python</b><p>Leer y escribir paquetes RADIUS a mano para entender lo que hacen las bibliotecas: código, identificador, autenticador y atributos.</p></div>
+    <div class="mod soon" data-id="diccionarios-y-vsa"><span class="n">04</span><b>Diccionarios y atributos de fabricante (VSA)</b><p>Cómo se describen los atributos, por qué cada marca de BNG trae los suyos y cómo escribir el plan una sola vez para todas.</p></div>
+    <div class="mod soon" data-id="el-modelo-del-suscriptor"><span class="n">05</span><b>El modelo de datos del suscriptor: identidad, plan y estado</b><p>Qué guarda la base de suscriptores, cómo se reconoce a cada cliente y qué estados puede tener su servicio.</p></div>
+    <div class="mod soon" data-id="freeradius-por-dentro"><span class="n">06</span><b>FreeRADIUS por dentro: secciones, módulos y SQL</b><p>Un servidor RADIUS de código abierto como ejemplo: cómo procesa cada pedido, cómo lee la base de suscriptores y cómo delega decisiones a tu propio servicio.</p></div>
+  </div>
+</details>
+
+<details class="stage" id="parte-3" open><summary><h2><span class="pn">Parte 3</span> Cambiar sesiones en caliente</h2><span class="cuenta" data-etapa-cuenta="3"></span></summary>
+  <div class="mods">
+    <div class="mod soon" data-id="coa-desde-el-codigo"><span class="n">07</span><b>CoA y Disconnect desde el código</b><p>Cómo se arma, se envía y se confirma una orden de cambio o de desconexión a una sesión abierta, y qué hacer cuando el BNG dice que no.</p></div>
+    <div class="mod soon" data-id="el-servicio-de-ordenes"><span class="n">08</span><b>El servicio de órdenes: del BSS a RADIUS y CoA</b><p>El programa que recibe «cortar», «reconectar» o «cambiar de plan», actualiza la base y empuja el cambio a la sesión, sin perder órdenes ni duplicarlas.</p></div>
+    <div class="mod soon" data-id="contabilidad-y-registros"><span class="n">09</span><b>Contabilidad y registros: cada sesión, cada byte</b><p>Recibir y guardar los registros de inicio, intermedios y fin de cada sesión, mantener la lista de sesiones vivas y entregar el consumo a quien lo necesita.</p></div>
+  </div>
+</details>
+
+<details class="stage" id="parte-4" open><summary><h2><span class="pn">Parte 4</span> La configuración del BNG como código</h2><span class="cuenta" data-etapa-cuenta="4"></span></summary>
+  <div class="mods">
+    <div class="mod soon" data-id="plantillas-y-fuente-de-verdad"><span class="n">10</span><b>Plantillas y fuente de verdad: el BNG descrito en archivos</b><p>Describir pools, perfiles, CGNAT y redundancia en datos, generar la configuración de cada marca con plantillas y guardarlo todo en un repositorio.</p></div>
+    <div class="mod soon" data-id="hablarle-al-bng"><span class="n">11</span><b>Hablarle al BNG: consola, NETCONF y YANG, y gNMI</b><p>Las formas de llevar la configuración al equipo, de pegar comandos en la consola a transacciones con modelo, validación y vuelta atrás.</p></div>
+    <div class="mod soon" data-id="desplegar-sin-cortar"><span class="n">12</span><b>Validar y desplegar sin cortar a nadie</b><p>El camino de un cambio de configuración desde la revisión hasta los BNG: pruebas, laboratorio, despliegue por etapas, verificación y deriva.</p></div>
+  </div>
+</details>
+
+<details class="stage" id="parte-5" open><summary><h2><span class="pn">Parte 5</span> Escala, seguridad y operación</h2><span class="cuenta" data-etapa-cuenta="5"></span></summary>
+  <div class="mods">
+    <div class="mod soon" data-id="cuando-vuelve-la-luz"><span class="n">13</span><b>Cuando vuelve la luz: escala y alta disponibilidad de RADIUS</b><p>Miles de autenticaciones por segundo, una base de datos que no da abasto y un servidor que se cae: cómo se dimensiona y se duplica el lado del software.</p></div>
+    <div class="mod soon" data-id="seguridad"><span class="n">14</span><b>Seguridad: secretos, RadSec y auditoría</b><p>Quien controla RADIUS decide quién navega: secretos fuertes, firmas obligatorias, transporte cifrado, permisos y registro de cada orden.</p></div>
+    <div class="mod soon" data-id="probar-sin-clientes"><span class="n">15</span><b>Probar sin clientes reales: radclient, simuladores y carga</b><p>Cómo se prueba cada pieza sin tocar la red: pedidos simulados, un BNG de mentira que responde CoA, pruebas por fabricante y pruebas de carga.</p></div>
+    <div class="mod soon" data-id="operar-y-elegir"><span class="n">16</span><b>Operar y elegir: telemetría de sesiones y plataformas del mercado</b><p>Los números que dicen si el sistema está sano, cómo ayudar a soporte con «conecta pero no navega» y cuándo construir o comprar.</p></div>
+  </div>
+</details>
+
+
+
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+</body>
+</html>
