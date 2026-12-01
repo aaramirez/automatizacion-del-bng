@@ -1,0 +1,14 @@
+# Marca X (inventada): la de BNG-NORTE-1 y BNG-NORTE-2.
+# Usa el número de empresa 32473, reservado para documentación (RFC 5612):
+# no pertenece a ningún fabricante.
+#
+# La marca X aplica los planes por NOMBRE: el perfil (PLAN-200, PLAN-500,
+# SUSPENDIDO) ya existe en la configuración del BNG y RADIUS solo lo nombra.
+
+VENDOR		Marca-X		32473
+BEGIN-VENDOR	Marca-X
+ATTRIBUTE	X-Perfil-Servicio		1	string	# nombre del perfil configurado en el BNG
+ATTRIBUTE	X-Redireccion-Portal		2	string	# a dónde redirigir el HTTP (portal cautivo)
+ATTRIBUTE	X-Grupo-NAT			3	string	# grupo de CGNAT de la sesión
+ATTRIBUTE	X-Tope-Sesion-Octetos		4	integer	# cuota en octetos (prepago); 0 = sin tope
+END-VENDOR	Marca-X

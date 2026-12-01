@@ -1,0 +1,17 @@
+Capítulo 06. Lo mismo que hace radius_servidor/, escrito como configuración de FreeRADIUS 3.x.
+
+Es para LEER y comparar: no hace falta instalar FreeRADIUS para el curso.
+Si lo tienes (en Linux: paquete freeradius; en Windows, con WSL o Docker),
+estos archivos son un punto de partida, no una configuración lista para producción.
+
+  clients.conf        un cliente RADIUS por BNG, cada uno con su secreto
+  sites-default.txt   el recorrido del pedido: authorize, authenticate, post-auth, accounting
+  esquema.sql         las tablas del módulo SQL con Elena, su grupo PLAN-200 y una excepción
+
+Equivalencias con el proyecto:
+  radcheck          -> suscriptores.linea / usuario / clave
+  radusergroup      -> suscriptores.plan
+  radgroupreply     -> atributos_plan (más planes)
+  radreply          -> atributos_cliente
+  radacct           -> contabilidad y sesiones
+  rest o python     -> el servicio propio al que se delega lo complejo (estados, traducción por marca)

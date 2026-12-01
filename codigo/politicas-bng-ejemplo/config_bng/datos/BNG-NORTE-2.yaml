@@ -1,0 +1,39 @@
+# BNG-NORTE-2: el respaldo de BNG-NORTE-1, en espejo. Marca X.
+# Tiene los MISMOS pools (si toma las sesiones, las casas conservan sus direcciones).
+nombre: BNG-NORTE-2
+marca: X
+
+redundancia:
+  par: BNG-NORTE-1
+  rol: respaldo
+  prioridad: 100
+
+interfaz:
+  - nombre: lag-1
+    descripcion: hacia AGR-NORTE-1 (clientes)
+    s-vlan: [2001, 2010]
+
+pool:
+  - nombre: ACACIAS-CGN
+    tipo: cgnat
+    prefijo: 100.64.12.0/22
+    descripcion: Las Acacias
+  - nombre: CENTRO-CGN
+    tipo: cgnat
+    prefijo: 100.64.20.0/24
+    descripcion: barrio antiguo, PPPoE
+  - nombre: FIJAS-NORTE
+    tipo: fijas
+    prefijo: 198.51.100.0/25
+    descripcion: IP fijas (las da RADIUS con Framed-IP-Address)
+  - nombre: NORTE1-WAN6
+    tipo: ipv6
+    prefijo: 2001:db8:12ff::/48
+    descripcion: enlace BNG-ONT en IPv6
+
+cgnat:
+  pool-publico: 203.0.113.64/26
+
+radius:
+  coa:
+    puerto: 3800

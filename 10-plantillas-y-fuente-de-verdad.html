@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Plantillas y fuente de verdad · Automatizar el BNG: RADIUS, políticas y configuración como código · Automatizar el BNG: RADIUS, políticas y configuración como código</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Cómo se construye el software que gestiona los BNG de un operador: el servidor RADIUS y su base de suscriptores, los atributos de cada fabricante, el servicio que convierte las órdenes del negocio en RADIUS y CoA, la contabilidad, la configuración del BNG como código con plantillas, NETCONF y gNMI, y la escala, la seguridad, las pruebas y la operación de todo eso.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="plantillas-y-fuente-de-verdad">
+<header class="topbar"><a class="brand" href="index.html"><b>Automatizar</b> el BNG</a><span class="eyebrow">Curso visual e interactivo · Telco</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 10 DE 16</span><h1>Plantillas y fuente de verdad: el BNG descrito en archivos</h1><p class="lede">La configuración de un BNG cambia pocas veces al año, y justamente por eso nadie se acuerda de cómo se hizo la última vez. Este capítulo describe los pools, los perfiles, el CGNAT y la redundancia de los BNG de Fibra Ejemplo en archivos de datos, genera con plantillas el texto de cada marca y guarda todo en un repositorio donde cada cambio tiene autor, motivo y revisión.</p></header>
+<section><div class="prose"><p>Noelia, la ingeniera de red dueña de la configuración de los BNG de Fibra Ejemplo, tiene que agregar un pool. Las Acacias entra en su segunda etapa: la urbanizadora suma manzanas nuevas junto al barrio, y planificación decidió darles su propio pool, separado del <code>100.64.12.0/22</code> de la primera. El cambio en sí es pequeño, unas pocas líneas. Lo difícil es todo lo demás: hay que escribirlo igual en <code>BNG-NORTE-1</code> y en <code>BNG-NORTE-2</code>, que están en espejo; hay que elegir un bloque que no pise a ningún otro; y la última vez que alguien tocó los pools fue hace once meses, a mano, por consola, y nadie anotó por qué el pool quedó con ese nombre.</p><p>Este capítulo empieza la parte 4 del curso: lo que cambia poco también se automatiza. La idea central es dejar de <b>escribir</b> configuración y empezar a <b>generarla</b>. Los datos (qué pools, qué perfiles, qué servidores) viven en archivos; unas plantillas, una por marca de BNG, los convierten en el texto que entiende cada equipo; y todo queda en un repositorio. Los capítulos siguientes llevan ese texto al equipo (<a href="11-hablarle-al-bng.html">capítulo 11</a>) y lo despliegan sin cortar a nadie (<a href="12-desplegar-sin-cortar.html">capítulo 12</a>).</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en la función de combinar correspondencia de un procesador de textos. Tienes una carta modelo con huecos («Estimada {nombre}, su plan {plan} cambia el {fecha}…») y una planilla con quinientas filas, una por cliente. Con un clic salen quinientas cartas, todas correctas y todas iguales en lo que deben ser iguales. Si te equivocaste en un nombre, no corriges la carta: corriges la fila y vuelves a combinar. Y si mañana el banco cambia el membrete, cambias el modelo una vez y las quinientas cartas salen con el membrete nuevo.</p></div><div class="prose"><p>En la configuración del BNG, la planilla son los <b>datos</b>, la carta modelo es la <b>plantilla</b> (<i>template</i>) y cada carta es la configuración de un equipo.</p></div></section>
+<section><h2>Qué entra en la configuración del BNG</h2><div class="prose"><p>El <b>BNG</b> (<i>Broadband Network Gateway</i>, puerta de enlace de banda ancha) es el equipo de la central que abre la sesión de cada casa, le pide permiso al servidor <b>RADIUS</b> (<i>Remote Authentication Dial-In User Service</i>, servicio de autenticación remota de usuarios), le da una dirección y le aplica la política de su plan. Todo lo que hace por cada cliente lo decide RADIUS en el momento; pero para poder hacerlo, el equipo necesita tener armado de antemano un escenario. Ese escenario es su configuración, y tiene seis piezas. Cada una está explicada a fondo en el <a href="https://aaramirez.github.io/bng/temario.html" target="_blank" rel="noopener">curso BNG</a>; aquí interesa qué datos tiene cada una y cada cuánto cambian.</p><p>En la tabla aparecen tres siglas que vuelven en todo el capítulo: la <b>S-VLAN</b> (<i>Service VLAN</i>, VLAN de servicio), la etiqueta que la <b>OLT</b> (<i>Optical Line Terminal</i>, terminal de línea óptica) pone a todo el tráfico de un barrio; el <b>CGNAT</b> (<i>Carrier-Grade NAT</i>, traducción de direcciones de nivel de operador), que comparte direcciones públicas entre muchos clientes; y el <b>CoA</b> (<i>Change of Authorization</i>, cambio de autorización), el mensaje que cambia una sesión abierta.</p><div class="tbl"><table><thead><tr><th>Pieza</th><th>Datos que la describen</th><th>En <code>BNG-NORTE-1</code></th><th>Cambia…</th></tr></thead><tbody><tr><td>Interfaces</td><td>puerto, descripción, S-VLAN</td><td><code>lag-1</code>, con las S-VLAN 2001 (barrio antiguo) y 2010 (todo Las Acacias)</td><td>al sumar un barrio</td></tr><tr><td>Pools</td><td>nombre, tipo, bloque</td><td><code>ACACIAS-CGN</code> (<code>100.64.12.0/22</code>) y las IP fijas, <code>FIJAS-NORTE</code> (<code>198.51.100.0/25</code>)</td><td>al crecer un barrio</td></tr><tr><td>Perfiles de velocidad</td><td>nombre, bajada y subida en kbps, si es de portal</td><td><code>PLAN-200</code>, <code>PLAN-500</code>, <code>PLAN-1000</code> y <code>SUSPENDIDO</code></td><td>al lanzar un plan</td></tr><tr><td>CGNAT</td><td>bloque público, puertos por cliente</td><td><code>203.0.113.0/26</code>, 2048 puertos por cliente</td><td>una o dos veces al año</td></tr><tr><td>Servidores RADIUS</td><td>direcciones, puertos, intervalo de avisos, quién puede mandar CoA</td><td><code>radius-1</code> y <code>radius-2</code>, avisos cada 900 s</td><td>casi nunca</td></tr><tr><td>Redundancia</td><td>el gemelo, el rol, la prioridad</td><td>principal, con prioridad 200; su gemelo es <code>BNG-NORTE-2</code></td><td>casi nunca</td></tr></tbody></table></div><p>La tabla tiene una consecuencia práctica que conviene subrayar: <b>los nombres de los perfiles son un contrato</b>. A los BNG de la marca X, la de la central Norte, el servidor RADIUS no les manda «500 Mbps» sino el nombre <code>PLAN-500</code> (el <a href="04-diccionarios-y-vsa.html">capítulo 04</a> muestra el atributo), y el BNG busca un perfil con ese nombre. Si un día la configuración de <code>BNG-NORTE-2</code> tiene <code>PLAN500</code> sin el guion, nadie lo nota hasta que Elena pasa al gemelo durante una falla y su sesión queda sin perfil. Por eso la lista de perfiles es uno de los datos que más se cuida, y el <a href="12-desplegar-sin-cortar.html">capítulo 12</a> la prueba antes de cada despliegue.</p></div><figure class="fig fig-arquitectura" id="10-diagrama-1"><div class="lienzo"><svg viewBox="0 0 960 430" style="min-width:760px" role="img" aria-label="Del dato a la configuración de cada BNG: a la izquierda, los archivos de datos del repositorio en dos capas (lo común y lo de cada equipo) y, punteado, el inventario del OSS; en el medio, el generador elige la plantilla según la marca, marca_x.j2 o marca_y.j2; a la derecha, las configuraciones generadas de BNG-NORTE-1 y BNG-NORTE-2, de la marca X y casi idénticas, y de BNG-SUR-1, de la marca Y">
+  <defs>
+    <marker id="a101-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--muted)"/></marker>
+    <marker id="a101-fl-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+  </defs>
+  <rect x="10" y="30" width="280" height="380" rx="12" class="d-sis"/>
+  <text x="24" y="52" class="t t-xs t-b k-sis">FUENTES DE DATOS</text>
+  <rect x="34" y="70" width="232" height="44" rx="8" class="caja"/>
+  <text x="48" y="90" class="t t-s t-mono t-b">datos/comun.yaml</text>
+  <text x="48" y="106" class="t t-s t-m">perfiles y RADIUS: todos los BNG</text>
+  <text x="150" y="134" text-anchor="middle" class="t t-s">+ encima, lo de cada equipo ↓</text>
+  <rect x="34" y="146" width="232" height="72" rx="8" class="caja"/>
+  <text x="48" y="166" class="t t-s t-mono t-b">datos/BNG-NORTE-1.yaml …</text>
+  <text x="48" y="182" class="t t-s t-m">marca, gemelo y prioridad,</text>
+  <text x="48" y="196" class="t t-s t-m">interfaces y S-VLAN,</text>
+  <text x="48" y="210" class="t t-s t-m">pools, bloque del CGNAT</text>
+  <text x="150" y="262" text-anchor="middle" class="t t-s">sin secretos ni clientes</text>
+  <rect x="34" y="290" width="232" height="58" rx="8" class="caja" style="stroke-dasharray:5 4"/>
+  <text x="48" y="312" class="t t-s t-b">Inventario del OSS</text>
+  <text x="48" y="328" class="t t-s t-m">interfaces y VLAN, si viven ahí</text>
+  <text x="48" y="342" class="t t-s t-m">(por API o exportación)</text>
+
+  <rect x="350" y="130" width="230" height="170" rx="12" class="c-apl"/>
+  <text x="465" y="156" text-anchor="middle" class="t t-b">Generador</text>
+  <text x="465" y="174" text-anchor="middle" class="t t-s t-mono">config_bng render</text>
+  <rect x="370" y="190" width="190" height="34" rx="6" class="caja"/>
+  <text x="465" y="212" text-anchor="middle" class="t t-s t-mono">plantillas/marca_x.j2</text>
+  <rect x="370" y="234" width="190" height="34" rx="6" class="caja"/>
+  <text x="465" y="256" text-anchor="middle" class="t t-s t-mono">plantillas/marca_y.j2</text>
+  <text x="465" y="290" text-anchor="middle" class="t t-s">valida y elige según la marca</text>
+  <path d="M266 92 L348 190" class="ln" style="stroke-width:1.8" marker-end="url(#a101-fl)"/>
+  <path d="M266 182 L348 214" class="ln" style="stroke-width:1.8" marker-end="url(#a101-fl)"/>
+  <path d="M266 318 L348 262" class="ln ln-d" style="stroke-width:1.8" marker-end="url(#a101-fl)"/>
+
+  <rect x="650" y="56" width="290" height="96" rx="9" class="caja"/>
+  <text x="666" y="78" class="t t-b t-mono">BNG-NORTE-1.cfg</text>
+  <text x="666" y="96" class="t t-s t-mono t-m">subscriber-profile PLAN-500</text>
+  <text x="666" y="112" class="t t-s t-mono t-m">  rate-limit downstream 500000</text>
+  <text x="666" y="128" class="t t-s t-mono t-m">address-pool ACACIAS-CGN …</text>
+  <text x="924" y="78" text-anchor="end" class="t t-s k-apl">marca X</text>
+  <rect x="650" y="166" width="290" height="96" rx="9" class="caja"/>
+  <text x="666" y="188" class="t t-b t-mono">BNG-NORTE-2.cfg</text>
+  <text x="666" y="206" class="t t-s t-mono t-m">subscriber-profile PLAN-500</text>
+  <text x="666" y="222" class="t t-s t-mono t-m">  rate-limit downstream 500000</text>
+  <text x="666" y="238" class="t t-s t-mono t-m">address-pool ACACIAS-CGN …</text>
+  <text x="924" y="188" text-anchor="end" class="t t-s k-apl">marca X</text>
+  <text x="666" y="254" class="t t-s">casi igual: espejo del anterior</text>
+  <rect x="650" y="276" width="290" height="96" rx="9" class="caja"/>
+  <text x="666" y="298" class="t t-b t-mono">BNG-SUR-1.cfg</text>
+  <text x="666" y="316" class="t t-s t-mono t-m">qos-policy PLAN-500</text>
+  <text x="666" y="332" class="t t-s t-mono t-m">  down=500m up=250m</text>
+  <text x="666" y="352" class="t t-s">otra sintaxis, los mismos datos</text>
+  <text x="924" y="298" text-anchor="end" class="t t-s k-red">marca Y</text>
+  <path d="M580 180 L648 106" class="ln s-apl" style="stroke-width:2" marker-end="url(#a101-fl-apl)"/>
+  <path d="M580 214 L648 214" class="ln s-apl" style="stroke-width:2" marker-end="url(#a101-fl-apl)"/>
+  <path d="M580 256 L648 320" class="ln s-apl" style="stroke-width:2" marker-end="url(#a101-fl-apl)"/>
+  <text x="795" y="400" text-anchor="middle" class="t t-s t-b" style="fill:var(--warm)">un resultado: nadie lo edita a mano</text>
+</svg></div><figcaption><b>Del dato a la configuración de cada BNG.</b> Tres columnas de izquierda a derecha. En la primera, las fuentes: los archivos de datos del repositorio (lo común a todos los BNG y lo de cada equipo, que se mezcla encima) y, punteado, el inventario del OSS, del que se pueden importar las interfaces y sus VLAN. En el medio, el generador: valida los datos, elige la plantilla según la marca del equipo (<code>marca_x.j2</code> o <code>marca_y.j2</code>) y produce el texto. A la derecha, tres configuraciones generadas: <code>BNG-NORTE-1</code> y <code>BNG-NORTE-2</code>, de la marca X, casi idénticas porque están en espejo, y <code>BNG-SUR-1</code>, de la marca Y, con otra sintaxis. Debajo, el aviso: la configuración es un resultado, nadie la edita a mano.</figcaption></figure></section>
+<section><h2>La fuente de verdad: datos en archivos, configuración como resultado</h2><div class="prose"><p>Una <b>fuente de verdad</b> (<i>source of truth</i>) es el único lugar donde un dato es oficial. Si el pool de Las Acacias figura en tres lugares (la consola del BNG, una planilla de Noelia y un documento de diseño de hace dos años), en algún momento los tres van a decir cosas distintas, y nadie va a saber cuál vale. La regla de este capítulo es que cada dato de la configuración tiene <b>un solo lugar</b>, y que todo lo demás, empezando por la configuración que corre en el equipo, se deriva de ahí.</p><p>Para los BNG de Fibra Ejemplo, ese lugar es una carpeta de archivos <b>YAML</b> (<i>YAML Ain't Markup Language</i>, un formato de texto para datos que se lee casi como una lista escrita a mano): en el proyecto del curso, <code>config_bng/datos/</code>. Los datos se ordenan en dos <b>capas</b>, para no repetir nada. La primera, <code>comun.yaml</code>, tiene lo que comparten todos los BNG del operador:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln"># config_bng/datos/comun.yaml (un fragmento)</span>
+<span class="ln">perfil:</span>
+<span class="ln">  - nombre: PLAN-200</span>
+<span class="ln">    bajada-kbps: 200000</span>
+<span class="ln">    subida-kbps: 100000</span>
+<span class="ln">  - nombre: PLAN-500</span>
+<span class="ln">    bajada-kbps: 500000</span>
+<span class="ln">    subida-kbps: 250000</span>
+<span class="ln">  - nombre: SUSPENDIDO          # 1 Mbps y solo el portal de pago</span>
+<span class="ln">    bajada-kbps: 1000</span>
+<span class="ln">    subida-kbps: 1000</span>
+<span class="ln">    portal: true</span>
+<span class="ln">radius:</span>
+<span class="ln">  interim: 900</span>
+<span class="ln">  exigir-message-authenticator: true</span>
+<span class="ln">  servidor:</span>
+<span class="ln">    - {nombre: radius-1, direccion: 127.0.0.1, auth: 1812, acct: 1813, prioridad: 1}</span>
+<span class="ln">    - {nombre: radius-2, direccion: 127.0.0.1, auth: 1822, acct: 1823, prioridad: 2}</span>
+<span class="ln">  coa:</span>
+<span class="ln">    cliente-permitido: [127.0.0.1]   # el servicio de órdenes, y nadie más</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>La segunda, un archivo por equipo, tiene lo propio de cada BNG:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln"># config_bng/datos/BNG-NORTE-1.yaml (un fragmento)</span>
+<span class="ln">nombre: BNG-NORTE-1</span>
+<span class="ln">marca: X</span>
+<span class="ln">redundancia: {par: BNG-NORTE-2, rol: principal, prioridad: 200}</span>
+<span class="ln">interfaz:</span>
+<span class="ln">  - nombre: lag-1</span>
+<span class="ln">    descripcion: hacia AGR-NORTE-1 (clientes)</span>
+<span class="ln">    s-vlan: [2001, 2010]</span>
+<span class="ln">pool:</span>
+<span class="ln">  - {nombre: ACACIAS-CGN, tipo: cgnat, prefijo: 100.64.12.0/22, descripcion: Las Acacias}</span>
+<span class="ln">  - {nombre: FIJAS-NORTE, tipo: fijas, prefijo: 198.51.100.0/25, descripcion: IP fijas}</span>
+<span class="ln">cgnat:</span>
+<span class="ln">  pool-publico: 203.0.113.0/26</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El generador junta las dos capas: primero lo común y encima lo del equipo; un bloque se mezcla campo por campo, y una lista del equipo reemplaza entera a la común. <code>BNG-NORTE-2.yaml</code> es casi igual al de arriba: cambian el rol (respaldo), la prioridad (100, para que quede en espera) y el bloque público del CGNAT. Los pools son los mismos, porque un par en espejo tiene que poder atender los mismos barrios con las mismas direcciones. En el proyecto, todo apunta a <code>127.0.0.1</code> para que corra en tu computadora; en producción, esas direcciones serían las de la red de gestión.</p><h3>¿Y el inventario?</h3><p>En un operador más grande, parte de esos datos ya existe en otro sistema: el <b>OSS</b> (<i>Operations Support System</i>, sistema de soporte de operaciones) guarda el inventario de la red, con los barrios, sus VLAN y qué OLT cuelga de qué BNG. Llevar el inventario es tarea del <a href="https://aaramirez.github.io/oss/temario.html" target="_blank" rel="noopener">curso OSS</a>. Lo que aquí importa es la regla del <a href="02-el-recorrido-de-una-orden.html">capítulo 02</a>: cada dato tiene un solo dueño. Si las interfaces y sus VLAN ya viven en el OSS, el generador las <b>lee</b> de ahí (por su API o con una exportación diaria) en lugar de copiarlas a mano al YAML. Lo que el OSS no sabe, como los perfiles de velocidad o los parámetros de RADIUS, se queda en los archivos. Muchos operadores empiezan con todo en YAML y van moviendo datos al inventario a medida que el inventario se vuelve confiable.</p></div></section>
+<section><h2>Plantillas con Jinja2: variables, bucles y una plantilla por marca</h2><div class="prose"><p>Con los datos en orden, falta la carta modelo. Para escribir plantillas de texto en Python, la biblioteca más usada es <b>Jinja2</b>, de código abierto, la misma que usan muchos sitios web para armar sus páginas y muchas herramientas de redes para armar configuraciones. Una plantilla de Jinja2 es el texto final con tres tipos de marcas:</p><ul><li><code>{{ algo }}</code> es una <b>variable</b> (<i>variable</i>): se reemplaza por el dato. <code>{{ bng.nombre }}</code> se convierte en <code>BNG-NORTE-1</code>.</li><li><code>{% for … %}</code> y <code>{% if … %}</code> son <b>instrucciones</b> (<i>statements</i>): repiten un bloque por cada elemento de una lista o lo incluyen solo si se cumple una condición.</li><li><code>{{ dato | filtro }}</code> aplica un <b>filtro</b> (<i>filter</i>), una función que transforma el dato antes de escribirlo: unir una lista con comas (<code>join</code>), dar un valor por defecto (<code>default</code>), ordenar (<code>sort</code>) o uno propio, como el de la marca Y que se ve más abajo.</li></ul><p>Este es un pedazo de <code>config_bng/plantillas/marca_x.j2</code>, la plantilla de <code>BNG-NORTE-1</code> y <code>BNG-NORTE-2</code>. Las marcas X, Y y Z son marcas ficticias de este curso, con una sintaxis inventada pero parecida a la de los equipos reales:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">{%- for p in bng.pool %}</span>
+<span class="ln">address-pool {{ p.nombre }}</span>
+<span class="ln">  type {{ p.tipo }}</span>
+<span class="ln">  prefix {{ p.prefijo }}</span>
+<span class="ln">{%- if p.get("descripcion") %}</span>
+<span class="ln">  description "{{ p.descripcion }}"</span>
+<span class="ln">{%- endif %}</span>
+<span class="ln">!</span>
+<span class="ln">{%- endfor %}</span>
+<span class="ln">{%- for p in bng.perfil %}</span>
+<span class="ln">subscriber-profile {{ p.nombre }}</span>
+<span class="ln">  rate-limit downstream {{ p["bajada-kbps"] }} upstream {{ p["subida-kbps"] }}</span>
+<span class="ln">{%- if p.get("portal") %}</span>
+<span class="ln">  http-redirect from-radius</span>
+<span class="ln">  allow-only portal-pago dns</span>
+<span class="ln">{%- endif %}</span>
+<span class="ln">!</span>
+<span class="ln">{%- endfor %}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Y esto es lo que produce para <code>BNG-NORTE-1</code> (un fragmento):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">address-pool ACACIAS-CGN</span>
+<span class="ln">  type cgnat</span>
+<span class="ln">  prefix 100.64.12.0/22</span>
+<span class="ln">  description "Las Acacias"</span>
+<span class="ln">!</span>
+<span class="ln">subscriber-profile PLAN-500</span>
+<span class="ln">  rate-limit downstream 500000 upstream 250000</span>
+<span class="ln">!</span>
+<span class="ln">subscriber-profile SUSPENDIDO</span>
+<span class="ln">  rate-limit downstream 1000 upstream 1000</span>
+<span class="ln">  http-redirect from-radius</span>
+<span class="ln">  allow-only portal-pago dns</span>
+<span class="ln">!</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Dos detalles de lectura. El guion de <code>{%-</code> le pide a Jinja2 que se coma el salto de línea de antes, para que las instrucciones no dejen renglones vacíos en el texto final. Y <code>p["bajada-kbps"]</code> se escribe entre corchetes porque el nombre tiene un guion, que Jinja2 confundiría con una resta.</p><h3>Una plantilla por marca</h3><p><code>BNG-SUR-1</code>, de la marca Y, atiende Los Pinos desde la central Sur. Su sintaxis es completamente distinta: una línea por objeto, con pares <code>clave=valor</code>, y las velocidades en megabits. Su plantilla, <code>marca_y.j2</code>, produce esto con los mismos perfiles:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">qos-policy PLAN-200 down=200m up=100m</span>
+<span class="ln">qos-policy PLAN-500 down=500m up=250m</span>
+<span class="ln">qos-policy PLAN-1000 down=1000m up=500m</span>
+<span class="ln">qos-policy SUSPENDIDO down=1m up=1m</span>
+<span class="ln">acl SOLO-PORTAL permit=dns,portal-pago deny=any</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>En la marca Y, la sesión recibe sus velocidades desde RADIUS, como se vio en el capítulo 04; la plantilla del proyecto igual describe cada plan en su configuración, con los mismos datos, para que el equipo y RADIUS no digan cosas distintas. Lo importante es lo que <b>no</b> cambia entre marcas: los datos. <code>comun.yaml</code> dice una sola vez que <code>PLAN-500</code> es 500 000 kbps de bajada y 250 000 de subida, que es como lo pide el modelo de datos del curso, y cada plantilla lo traduce. La marca X lo escribe tal cual; la marca Y lo quiere en megas, y para eso la plantilla usa un filtro propio, <code>megas</code>, que divide entre mil y, si la cuenta no da exacta, deja los kilobits con una <code>k</code>. Es la misma idea de la capa de traducción de RADIUS del <a href="04-diccionarios-y-vsa.html">capítulo 04</a>, aplicada a la configuración: el negocio habla de planes, y solo las plantillas conocen las marcas. El <a href="https://aaramirez.github.io/gestores-de-olt/09-plantillas-de-planes.html" target="_blank" rel="noopener">curso Gestores de OLT</a> usa el mismo patrón para los perfiles de las OLT.</p><p>Un detalle de oficio evita dolores de cabeza: hacer que una variable que falta sea un <b>error</b> y no un hueco vacío. Jinja2 lo permite con <code>StrictUndefined</code>, y el proyecto lo usa: si alguien escribe <code>{{ p.prefjo }}</code>, mal escrito, la plantilla falla al generar en lugar de producir un pool sin bloque que el BNG rechace a las tres de la mañana.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Genera la configuración de dos marcas con Jinja2</h3></div><p>Vas a combinar unos datos en YAML con una plantilla de la marca X y otra de la marca Y, con un programa de Python que trae todo adentro. No necesitas el proyecto del curso, solo Python 3.11 o más nuevo y dos bibliotecas públicas.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><div class="cmd-l"><code>python -m pip install jinja2 pyyaml</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python plantilla_bng.py</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>python3 -m pip install jinja2 pyyaml</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 plantilla_bng.py</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Antes de correr el segundo comando, guarda este programa como <code>plantilla_bng.py</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import yaml</span>
+<span class="ln">from jinja2 import Environment, StrictUndefined</span>
+<span class="ln"></span>
+<span class="ln">DATOS = """</span>
+<span class="ln">nombre: BNG-NORTE-1</span>
+<span class="ln">pool:</span>
+<span class="ln">  - {nombre: ACACIAS-CGN, tipo: cgnat, prefijo: 100.64.12.0/22}</span>
+<span class="ln">perfil:</span>
+<span class="ln">  - {nombre: PLAN-200, bajada-kbps: 200000, subida-kbps: 100000}</span>
+<span class="ln">  - {nombre: PLAN-500, bajada-kbps: 500000, subida-kbps: 250000}</span>
+<span class="ln">"""</span>
+<span class="ln"></span>
+<span class="ln">MARCA_X = """\</span>
+<span class="ln"># {{ bng.nombre }} - marca X - generado, no editar a mano</span>
+<span class="ln">{% for p in bng.pool %}</span>
+<span class="ln">address-pool {{ p.nombre }}</span>
+<span class="ln">  type {{ p.tipo }}</span>
+<span class="ln">  prefix {{ p.prefijo }}</span>
+<span class="ln">{% endfor %}</span>
+<span class="ln">{% for p in bng.perfil %}</span>
+<span class="ln">subscriber-profile {{ p.nombre }}</span>
+<span class="ln">  rate-limit downstream {{ p["bajada-kbps"] }} upstream {{ p["subida-kbps"] }}</span>
+<span class="ln">{% endfor %}"""</span>
+<span class="ln"></span>
+<span class="ln">MARCA_Y = """\</span>
+<span class="ln">## {{ bng.nombre }} (marca Y) -- generado, no editar a mano</span>
+<span class="ln">{% for p in bng.pool %}</span>
+<span class="ln">ip-pool {{ p.nombre }} kind={{ p.tipo }} net={{ p.prefijo }}</span>
+<span class="ln">{% endfor %}</span>
+<span class="ln">{% for p in bng.perfil %}</span>
+<span class="ln">qos-policy {{ p.nombre }} down={{ p["bajada-kbps"] | megas }} up={{ p["subida-kbps"] | megas }}</span>
+<span class="ln">{% endfor %}"""</span>
+<span class="ln"></span>
+<span class="ln">def megas(kbps):</span>
+<span class="ln">    return f"{kbps // 1000}m" if kbps % 1000 == 0 else f"{kbps}k"</span>
+<span class="ln"></span>
+<span class="ln">entorno = Environment(trim_blocks=True, lstrip_blocks=True, undefined=StrictUndefined)</span>
+<span class="ln">entorno.filters["megas"] = megas</span>
+<span class="ln">datos = yaml.safe_load(DATOS)</span>
+<span class="ln">for plantilla in (MARCA_X, MARCA_Y):</span>
+<span class="ln">    print(entorno.from_string(plantilla).render(bng=datos))</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 41 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><ol class="steps"><li><span>Corre el programa y compara las dos salidas: los mismos datos, dos sintaxis.</span></li><li><span>Agrega a <code>pool</code> una línea <code>- {nombre: ACACIAS-2-CGN, tipo: cgnat, prefijo: 100.64.16.0/22}</code> y vuelve a correrlo.</span></li><li><span>Cambia <code>bajada-kbps</code> de <code>PLAN-500</code> a 600500 y mira la línea de la marca Y.</span></li><li><span>Escribe mal una variable de la plantilla X (por ejemplo, <code>p.prefjo</code>) y corre otra vez.</span></li></ol><p><b>Qué observar:</b> el pool nuevo aparece en las dos marcas sin que hayas escrito una sola línea de configuración. Con 600 500 kbps, la marca X escribe el número tal cual y la marca Y, que no puede expresarlo en megas exactos, escribe <code>600500k</code>: la conversión vive en la plantilla, no en los datos. Con la variable mal escrita, el programa se detiene con un error <code>UndefinedError</code> en lugar de generar un pool sin bloque: eso es <code>StrictUndefined</code> trabajando a tu favor.</p></div></section>
+<section><h2>Ansible: una herramienta que junta datos, plantillas y equipos</h2><div class="prose"><p>Lo que hace el programa de la práctica (leer datos, aplicar una plantilla, producir un archivo) es tan común que existen herramientas enteras para eso. La más conocida en redes es <b>Ansible</b>, de código abierto, que se describe como una herramienta de automatización «sin agente»: no hay que instalarle nada al equipo, porque Ansible se conecta a él desde afuera por <b>SSH</b> (<i>Secure Shell</i>, intérprete de comandos seguro) o por <b>NETCONF</b> (<i>Network Configuration Protocol</i>, protocolo de configuración de red), que es el tema del capítulo siguiente. Aquí aparece como ejemplo público del mercado; hay otras con ideas parecidas, como SaltStack o Nornir, esta última una biblioteca de Python.</p><p>Ansible organiza el mismo trabajo con otros nombres:</p><ul><li>El <b>inventario</b> (<i>inventory</i>): la lista de equipos y sus grupos (<code>bng_norte</code>, <code>bng_sur</code>, <code>marca_x</code>).</li><li>Las <b>variables por grupo y por equipo</b> (<code>group_vars/</code> y <code>host_vars/</code>): las mismas capas de datos de la sección anterior, en YAML.</li><li>El <b>libro de jugadas</b> (<i>playbook</i>): una lista de tareas que se corre contra un grupo de equipos. Una de ellas usa el módulo <code>template</code>, que aplica una plantilla de Jinja2 y deja el resultado en un archivo.</li><li>Los <b>módulos de red</b>, como <code>netconf_config</code>, que llevan ese resultado al equipo.</li></ul><p>Un libro de jugadas mínimo para generar las configuraciones de los BNG de la marca X se ve así:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">- name: Generar la configuración de los BNG de la marca X</span>
+<span class="ln">  hosts: marca_x</span>
+<span class="ln">  gather_facts: false</span>
+<span class="ln">  tasks:</span>
+<span class="ln">    - name: Aplicar la plantilla con los datos de cada equipo</span>
+<span class="ln">      ansible.builtin.template:</span>
+<span class="ln">        src: plantillas/marca_x.j2</span>
+<span class="ln">        dest: "generado/{{ inventory_hostname }}.cfg"</span>
+<span class="ln">      delegate_to: localhost</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>La ventaja de Ansible es que ya trae resuelto lo aburrido: el inventario, las conexiones a muchos equipos a la vez, los reintentos y un formato que muchos ingenieros de red ya conocen. El costo es que la lógica compleja (validar que dos pools no se pisen, comparar contra lo que corre en el equipo, decidir el orden de un despliegue) termina escrita en YAML, que no fue hecho para programar. En el proyecto del curso, el paquete <code>config_bng</code> hace lo mismo en Python puro, para que se vea cada paso por dentro; en un operador real, las dos opciones son razonables y muchas veces conviven.</p></div></section>
+<section><h2>El repositorio: cada cambio con autor, motivo y revisión</h2><div class="prose"><p>Los datos y las plantillas viven en un <b>repositorio</b> (<i>repository</i>) de <b>Git</b>, el sistema de control de versiones que usa casi todo el software del mundo. Git guarda cada cambio como un <b>commit</b> (una confirmación con fecha, autor y mensaje) y permite ver exactamente qué cambió entre dos versiones. Para la configuración de los BNG, eso resuelve de un golpe las tres preguntas que nadie podía contestar el día del pool de hace once meses: <b>quién</b> cambió, <b>qué</b> cambió y <b>por qué</b>.</p><p>El camino de un cambio en Fibra Ejemplo es siempre el mismo:</p><ol class="steps"><li><span>Noelia crea una <b>rama</b> (<i>branch</i>), una copia de trabajo aparte, y cambia los datos: agrega el pool <code>ACACIAS-2-CGN</code> en <code>BNG-NORTE-1.yaml</code> y en <code>BNG-NORTE-2.yaml</code>.</span></li><li><span>Abre una <b>solicitud de cambio</b> (<i>pull request</i> o <i>merge request</i>): un pedido para que su rama se sume a la principal, con un texto que explica el motivo («segunda etapa de Las Acacias: manzanas nuevas con pool propio»).</span></li><li><span>La integración continua genera las configuraciones de <b>todos</b> los BNG con los datos nuevos y publica en la solicitud el <b>diff</b> (diferencia línea por línea) del texto generado, no solo el de los datos.</span></li><li><span>Otra persona revisa. Un archivo de dueños (<code>CODEOWNERS</code> en GitHub y GitLab) puede exigir que cualquier cambio en <code>config_bng/</code> lo apruebe alguien del equipo de red, y que un cambio en <code>radius</code> lo apruebe también Ramiro, el dueño del servidor RADIUS.</span></li><li><span>Con la aprobación, el cambio se suma a la rama principal. Ese momento <b>no</b> cambia ningún BNG todavía: el despliegue es un paso aparte, el del <a href="12-desplegar-sin-cortar.html">capítulo 12</a>.</span></li></ol></div><figure class="fig fig-flujo" id="10-diagrama-2"><div class="lienzo"><svg viewBox="0 0 960 520" style="min-width:780px" role="img" aria-label="Flujo de un cambio de configuración: Noelia sube su rama con el pool nuevo; abre la solicitud de cambio con el motivo; el repositorio avisa a la integración continua, que genera las configuraciones de todos los BNG y publica el diff generado: 5 líneas nuevas en BNG-NORTE-1, las mismas en BNG-NORTE-2 y ninguna en BNG-SUR-1; quien revisa aprueba y el cambio entra a la rama principal; hasta ahí ningún BNG cambió">
+  <defs>
+    <marker id="a102-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--muted)"/></marker>
+    <marker id="a102-fl-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+  </defs>
+  <rect x="30" y="14" width="150" height="50" rx="9" class="caja"/>
+  <text x="105" y="36" text-anchor="middle" class="t t-b">Noelia</text>
+  <text x="105" y="54" text-anchor="middle" class="t t-s t-m">ingeniera de red</text>
+  <rect x="230" y="14" width="150" height="50" rx="9" class="c-apl"/>
+  <text x="305" y="36" text-anchor="middle" class="t t-b">Repositorio</text>
+  <text x="305" y="54" text-anchor="middle" class="t t-s">Git</text>
+  <rect x="430" y="14" width="150" height="50" rx="9" class="caja"/>
+  <text x="505" y="36" text-anchor="middle" class="t t-b">Integración</text>
+  <text x="505" y="54" text-anchor="middle" class="t t-s t-m">continua</text>
+  <rect x="630" y="14" width="150" height="50" rx="9" class="caja"/>
+  <text x="705" y="36" text-anchor="middle" class="t t-b">Quien revisa</text>
+  <text x="705" y="54" text-anchor="middle" class="t t-s t-m">equipo de red</text>
+  <line x1="105" y1="64" x2="105" y2="470" class="vida"/>
+  <line x1="305" y1="64" x2="305" y2="470" class="vida"/>
+  <line x1="505" y1="64" x2="505" y2="470" class="vida"/>
+  <line x1="705" y1="64" x2="705" y2="470" class="vida"/>
+
+  <line x1="105" y1="110" x2="303" y2="112" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a102-fl-apl)"/>
+  <text x="112" y="102" class="t t-s">① sube la rama: 2 archivos</text>
+  <line x1="105" y1="170" x2="303" y2="172" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a102-fl-apl)"/>
+  <text x="112" y="146" class="t t-s">② solicitud de cambio:</text>
+  <text x="128" y="158" class="t t-s t-m">«segunda etapa de Las Acacias»</text>
+  <line x1="305" y1="206" x2="503" y2="208" class="ln" style="stroke-width:2" marker-end="url(#a102-fl)"/>
+  <text x="312" y="198" class="t t-s">③ avisa del cambio</text>
+  <rect x="420" y="224" width="170" height="40" rx="7" class="caja"/>
+  <text x="505" y="241" text-anchor="middle" class="t t-s t-b">④ genera todos los BNG</text>
+  <text x="505" y="256" text-anchor="middle" class="t t-s">con los datos nuevos</text>
+  <line x1="505" y1="296" x2="307" y2="298" class="ln" style="stroke-width:2" marker-end="url(#a102-fl)"/>
+  <text x="318" y="288" class="t t-s">⑤ publica el diff generado</text>
+  <rect x="120" y="306" width="178" height="62" rx="7" class="caja"/>
+  <text x="130" y="324" class="t t-s t-mono"><tspan style="fill:var(--good)">+5</tspan> BNG-NORTE-1</text>
+  <text x="130" y="340" class="t t-s t-mono"><tspan style="fill:var(--good)">+5</tspan> BNG-NORTE-2</text>
+  <text x="130" y="356" class="t t-s t-mono"> 0 BNG-SUR-1</text>
+  <line x1="705" y1="396" x2="307" y2="398" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a102-fl-apl)"/>
+  <text x="430" y="388" class="t t-s">⑥ lee el diff generado y aprueba</text>
+  <rect x="226" y="420" width="158" height="40" rx="7" class="c-apl"/>
+  <text x="305" y="437" text-anchor="middle" class="t t-s t-b">⑦ entra a la rama</text>
+  <text x="305" y="452" text-anchor="middle" class="t t-s">principal</text>
+
+  <g class="t t-xs t-b">
+    <path d="M820 96v80" class="ln s-apl" style="stroke-width:3"/><text x="832" y="132" class="k-apl">PROPONER</text><text x="832" y="148" class="t-m">datos y motivo</text>
+    <path d="M820 196v180" class="ln" style="stroke-width:3"/><text x="832" y="270">GENERAR</text><text x="832" y="286" class="t-m">el texto de cada</text><text x="832" y="300" class="t-m">equipo y su diff</text>
+    <path d="M820 386v76" class="ln s-apl" style="stroke-width:3"/><text x="832" y="420" class="k-apl">APROBAR</text><text x="832" y="436" class="t-m">otra persona</text>
+  </g>
+  <text x="480" y="500" text-anchor="middle" class="t t-s t-b" style="fill:var(--warm)">Hasta aquí ningún BNG cambió: llevar la configuración al equipo es otro paso (capítulos 11 y 12).</text>
+</svg></div><figcaption><b>Un cambio de configuración, del archivo a la aprobación.</b> Cuatro participantes: Noelia, el repositorio, la integración continua y quien revisa; el tiempo corre hacia abajo. ① Noelia sube su rama con el pool nuevo en dos archivos de datos. ② Abre la solicitud de cambio con el motivo. ③ El repositorio avisa a la integración continua, que ④ genera las configuraciones de todos los BNG con los datos nuevos y ⑤ publica en la solicitud el diff del texto generado: 5 líneas nuevas en <code>BNG-NORTE-1</code>, las mismas 5 en <code>BNG-NORTE-2</code> y ninguna en <code>BNG-SUR-1</code>. ⑥ Quien revisa lee el diff generado y aprueba. ⑦ El cambio entra a la rama principal. Abajo, la nota: hasta aquí ningún BNG cambió.</figcaption></figure><div class="prose"><p>El paso 3 es el que más vale. Revisar solo el diff de los datos («se agregó un pool») es fácil de aprobar y difícil de entender; revisar el diff de la configuración generada («estas cinco líneas van a entrar en estos dos equipos, y en ningún otro») muestra el efecto real. Si un cambio de datos que parecía inocente produce cien líneas distintas en <code>BNG-SUR-1</code>, es que algo está mal, y se ve antes de tocar nada.</p><p>Pruébalo con el pool de la segunda etapa.</p></div><div class="lab" id="10-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Renderiza y mira el diff</h3></div><p class="hint">Agrega en los datos el pool de la segunda etapa de Las Acacias: elige el bloque y el nombre, y aprieta «Agregar el pool nuevo». Mira la configuración resultante de <code>BNG-NORTE-1</code> y <code>BNG-NORTE-2</code> con las líneas que entran en verde y las que salen en rojo. Prueba también cambiar el intervalo de avisos de RADIUS y fíjate cuántas líneas cambian en cada equipo y por qué. Algunos bloques que puedes elegir tienen trampa.</p><style>
+[id="10-lab-1"] .a10a-ops{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:10px 16px;font:500 .86rem var(--f-display)}
+[id="10-lab-1"] .a10a-ops label{display:grid;gap:4px}
+[id="10-lab-1"] .a10a-ops select,[id="10-lab-1"] .a10a-ops input[type=text]{font:500 .85rem var(--f-mono);padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);min-width:0}
+[id="10-lab-1"] .a10a-chk{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+[id="10-lab-1"] .a10a-chk label{display:flex;gap:6px;align-items:center}
+[id="10-lab-1"] .a10a-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+[id="10-lab-1"] .a10a-cfg{margin:0;font:12px/1.45 var(--f-mono);background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:8px 0;overflow-x:auto;font-variant-ligatures:none}
+[id="10-lab-1"] .a10a-cfg b{display:block;font:600 12px var(--f-display);padding:0 10px 6px;color:var(--ink)}
+[id="10-lab-1"] .a10a-cfg span{display:block;padding:0 10px;white-space:pre}
+[id="10-lab-1"] .a10a-cfg .mas{background:var(--good-soft);color:var(--good)}
+[id="10-lab-1"] .a10a-cfg .dim{color:var(--muted);font-style:italic}
+[id="10-lab-1"] .a10a-cfg .menos{background:var(--warm-soft);color:var(--warm);text-decoration:line-through}
+</style>
+<div class="a10a-ops">
+  <label>Bloque del pool nuevo
+    <select id="a10a-blq" aria-label="Bloque del pool nuevo">
+      <option value="100.64.16.0/22">100.64.16.0/22</option>
+      <option value="100.64.14.0/23">100.64.14.0/23</option>
+      <option value="100.64.20.0/22">100.64.20.0/22</option>
+      <option value="100.65.12.0/22">100.65.12.0/22</option>
+      <option value="198.51.100.0/25">198.51.100.0/25</option>
+      <option value="100.64.16.0/24">100.64.16.0/24</option>
+    </select></label>
+  <label>Nombre del pool<input type="text" id="a10a-nom" value="ACACIAS-2-CGN" maxlength="32" aria-label="Nombre del pool nuevo"></label>
+  <label>Intervalo de avisos de RADIUS
+    <select id="a10a-int" aria-label="Intervalo de avisos de RADIUS"><option>900</option><option>600</option><option>300</option></select></label>
+</div>
+<div class="a10a-chk">
+  <span style="font:600 .86rem var(--f-display)">Agregar el pool en:</span>
+  <label><input type="checkbox" id="a10a-n1" checked> BNG-NORTE-1</label>
+  <label><input type="checkbox" id="a10a-n2" checked> BNG-NORTE-2</label>
+</div>
+<div class="btns">
+  <button type="button" id="a10a-gen" aria-pressed="false">Agregar el pool nuevo</button>
+  <button type="button" id="a10a-rei">Volver a los datos originales</button>
+</div>
+<div class="readout texto" id="a10a-out" aria-live="polite"></div>
+<div class="a10a-cols">
+  <pre class="a10a-cfg" id="a10a-c1"></pre>
+  <pre class="a10a-cfg" id="a10a-c2"></pre>
+</div>
+<p class="hint">Es la plantilla de la marca X del proyecto del curso, con los datos de <code>config_bng/datos/</code>. En verde, lo que entra; tachado en rojo, lo que sale; el resto no se toca. <code>BNG-NORTE-1</code> anuncia al core el bloque <code>100.64.0.0/16</code>; <code>CENTRO-CGN</code> usa <code>100.64.20.0/24</code> y las IP fijas, <code>198.51.100.0/25</code>.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Renderiza y compara con el proyecto del curso</h3></div><p>Vas a usar el paquete <code>config_bng</code> del proyecto <code>politicas-bng-ejemplo</code> para generar la configuración de los BNG a partir de sus datos, cambiar un dato y ver la diferencia contra lo que tiene el BNG simulado. Necesitas el proyecto instalado como dice su <code>README.md</code>, con el entorno virtual activado, y el BNG simulado corriendo en otra terminal para el último comando.</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-c"># Terminal 1: el BNG simulado (queda corriendo)</div><div class="cmd-l"><code>python -m bng_simulado --nombre BNG-NORTE-1 --marca X --secreto secreto-norte-1 --coa 3799 --netconf 8302</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-c"># Terminal 2: generar, validar y comparar</div><div class="cmd-l"><code>python -m config_bng render --bng BNG-NORTE-1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m config_bng render --bng BNG-SUR-1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m config_bng validar</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m config_bng diff --bng BNG-NORTE-1</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Compara las configuraciones generadas de <code>BNG-NORTE-1</code> (marca X) y <code>BNG-SUR-1</code> (marca Y): busca el perfil <code>PLAN-500</code> en las dos.</span></li><li><span>Abre <code>config_bng/datos/BNG-NORTE-1.yaml</code> y agrega a la lista <code>pool</code> el de la segunda etapa: <code>- {nombre: ACACIAS-2-CGN, tipo: cgnat, prefijo: 100.64.16.0/22, descripcion: Las Acacias 2}</code>.</span></li><li><span>Vuelve a correr <code>validar</code> y, después, <code>diff</code>, que compara lo que generan los datos con la configuración que tiene el BNG simulado.</span></li><li><span>Abre <code>config_bng/plantillas/marca_y.j2</code> y busca dónde se usa el filtro <code>megas</code>.</span></li></ol><p><b>Qué observar:</b> el mismo perfil sale como <code>rate-limit downstream 500000 upstream 250000</code> en la marca X y como <code>down=500m up=250m</code> en la Y. Después del cambio, <code>validar</code> sigue diciendo «válido» y <code>diff</code> muestra solo las cinco líneas del pool nuevo, con el signo <code>+</code> delante: es exactamente lo que se aplicaría al equipo. Si en lugar de <code>100.64.16.0/22</code> escribes <code>100.64.14.0/23</code>, <code>validar</code> lo rechaza porque se pisa con <code>ACACIAS-CGN</code>. Antes de seguir, deja el archivo como estaba.</p></div></section>
+<section><h2>Lo que no va en la plantilla: secretos y datos de cada cliente</h2><div class="prose"><p>Dos clases de datos no entran nunca en la plantilla ni en los archivos del repositorio, por razones distintas.</p><p><b>Los secretos.</b> La configuración de un BNG lleva el secreto compartido con RADIUS, uno distinto por equipo (<code>secreto-norte-1</code>, <code>secreto-norte-2</code>, en el código de ejemplo), y quizá claves de acceso o certificados. Un repositorio se copia en la computadora de cada persona que trabaja en él, queda en el historial para siempre y suele terminar en más lugares de los que uno cree. Por eso el valor vive en una <b>bóveda de secretos</b> (<i>secrets vault</i>), un servicio que guarda claves cifradas y registra quién las lee; HashiCorp Vault y los servicios equivalentes de las nubes públicas son ejemplos del mercado. La plantilla no escribe el secreto sino una <b>referencia</b> a él: en la marca X, <code>key &lt;boveda:radius/BNG-NORTE-1&gt;</code>. El valor se busca en la bóveda en el último momento, al aplicar la configuración al equipo, y nunca aparece en el texto que se revisa. El proyecto agrega una defensa más: <code>validar</code> rechaza cualquier dato cuyo nombre parezca de un secreto (<code>secret</code>, <code>clave</code>, <code>password</code>). Cómo se rotan esos secretos es tema del <a href="14-seguridad.html">capítulo 14</a>.</p><p><b>Los datos de cada cliente.</b> La configuración del BNG no tiene ni a Elena ni a Carmen. No tiene sus planes, ni sus direcciones fijas, ni su estado de cuenta: el pool <code>FIJAS-NORTE</code> dice de qué bloque salen las IP fijas, pero cuál es de quién lo manda RADIUS en cada sesión. Todo eso vive en la base de suscriptores y llega a la sesión por RADIUS y por CoA, como en toda la parte 3 del curso. Si alguna vez se ve la tentación de poner un cliente en la plantilla («a esta casa dale 1 Gbps fijo»), es la señal de que el dato va en el otro sistema. La frontera es la del <a href="01-lo-que-cambia-y-lo-que-no.html">capítulo 01</a>: lo que cambia por cliente se decide en RADIUS; la plantilla describe el escenario donde ocurren todas las sesiones.</p></div><figure class="fig fig-comparacion" id="10-diagrama-3"><div class="lienzo"><svg viewBox="0 0 960 400" style="min-width:760px" role="img" aria-label="Dónde vive cada dato: cuatro columnas, la plantilla, los datos del repositorio, la bóveda de secretos y la base de suscriptores; la sintaxis rate-limit y la referencia a la bóveda van en la plantilla, PLAN-500 de 500 000 por 250 000 kbps y el pool en los datos, secreto-norte-1 en la bóveda y Elena tiene PLAN-500 en la base de suscriptores; abajo, quién cambia cada columna y cada cuánto">
+  <rect x="200" y="20" width="180" height="50" rx="8" class="c-apl"/>
+  <text x="290" y="42" text-anchor="middle" class="t t-b">Plantilla</text>
+  <text x="290" y="60" text-anchor="middle" class="t t-s">cómo escribe cada marca</text>
+  <rect x="390" y="20" width="180" height="50" rx="8" class="c-red"/>
+  <text x="480" y="42" text-anchor="middle" class="t t-b">Datos del repositorio</text>
+  <text x="480" y="60" text-anchor="middle" class="t t-s">qué hay en el BNG</text>
+  <rect x="580" y="20" width="180" height="50" rx="8" class="c-fis"/>
+  <text x="670" y="42" text-anchor="middle" class="t t-b">Bóveda de secretos</text>
+  <text x="670" y="60" text-anchor="middle" class="t t-s">cifrada y auditada</text>
+  <rect x="770" y="20" width="180" height="50" rx="8" class="c-enl"/>
+  <text x="860" y="42" text-anchor="middle" class="t t-b">Base de suscriptores</text>
+  <text x="860" y="60" text-anchor="middle" class="t t-s">llega por RADIUS y CoA</text>
+
+  <g class="t t-s">
+    <line x1="10" y1="84" x2="950" y2="84" class="ln"/>
+    <text x="16" y="108">sintaxis <tspan class="t-mono">rate-limit downstream …</tspan></text><circle cx="290" cy="104" r="8" class="c-apl"/>
+    <line x1="10" y1="122" x2="950" y2="122" class="ln" style="stroke-dasharray:2 4"/>
+    <text x="16" y="146"><tspan class="t-mono">PLAN-500</tspan> = 500 000/250 000 kbps</text><circle cx="480" cy="142" r="8" class="c-red"/>
+    <line x1="10" y1="160" x2="950" y2="160" class="ln" style="stroke-dasharray:2 4"/>
+    <text x="16" y="184">pool <tspan class="t-mono">100.64.12.0/22</tspan></text><circle cx="480" cy="180" r="8" class="c-red"/>
+    <line x1="10" y1="198" x2="950" y2="198" class="ln" style="stroke-dasharray:2 4"/>
+    <text x="16" y="222">referencia <tspan class="t-mono">&lt;boveda:radius/BNG-NORTE-1&gt;</tspan></text><circle cx="290" cy="218" r="8" class="c-apl"/>
+    <line x1="10" y1="236" x2="950" y2="236" class="ln" style="stroke-dasharray:2 4"/>
+    <text x="16" y="260">valor <tspan class="t-mono">secreto-norte-1</tspan></text><circle cx="670" cy="256" r="8" class="c-fis"/>
+    <line x1="10" y1="274" x2="950" y2="274" class="ln" style="stroke-dasharray:2 4"/>
+    <text x="16" y="298">Elena tiene <tspan class="t-mono">PLAN-500</tspan></text><circle cx="860" cy="294" r="8" class="c-enl"/>
+    <line x1="10" y1="312" x2="950" y2="312" class="ln"/>
+  </g>
+  <g class="t t-s t-m" text-anchor="middle">
+    <text x="290" y="336">la cambia el equipo de red</text><text x="290" y="352">al sumar una marca o versión</text>
+    <text x="480" y="336">revisión en el repositorio</text><text x="480" y="352">unas pocas veces al año</text>
+    <text x="670" y="336">nunca en el repositorio</text><text x="670" y="352">al rotar secretos</text>
+    <text x="860" y="336">el servicio de órdenes</text><text x="860" y="352">cientos de veces al día</text>
+  </g>
+  <text x="480" y="388" text-anchor="middle" class="t t-s t-b">Las tres primeras columnas arman el escenario; la última dice lo que pasa en él.</text>
+</svg></div><figcaption><b>Dónde vive cada dato.</b> Cuatro columnas: la plantilla (cómo escribe cada marca), los datos del repositorio (qué pools, perfiles y servidores hay), la bóveda de secretos (los secretos compartidos con RADIUS) y la base de suscriptores (el plan, el estado y la IP fija de cada cliente). Cada fila es un dato de ejemplo con una marca en la columna que le corresponde: la sintaxis <code>rate-limit downstream</code> y la referencia <code>&lt;boveda:radius/BNG-NORTE-1&gt;</code> en la plantilla; «<code>PLAN-500</code> = 500 000/250 000 kbps» y el pool <code>100.64.12.0/22</code> en los datos; <code>secreto-norte-1</code> en la bóveda; «Elena tiene <code>PLAN-500</code>» en la base de suscriptores. Abajo, cada columna dice quién la cambia y cada cuánto.</figcaption></figure><div class="prose"><p>Ahora mira el otro lado del contrato: un solo dato, dos marcas.</p></div><div class="lab" id="10-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Una plantilla, dos marcas</h3></div><p class="hint">Cambia la bajada y la subida del perfil <code>PLAN-500</code> en los datos y mira, lado a lado, la configuración que generan la plantilla de la marca X para <code>BNG-NORTE-1</code> y la de la marca Y para <code>BNG-SUR-1</code>. Las líneas que cambian se marcan. Fíjate en las unidades que pide cada marca, en lo que pasa con un valor que no da megas exactos y en lo que hace el modelo con uno que no acepta.</p><style>
+[id="10-lab-2"] .a10b-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
+[id="10-lab-2"] .a10b-cfg{margin:0;font:12px/1.5 var(--f-mono);background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:8px 0;overflow-x:auto;font-variant-ligatures:none}
+[id="10-lab-2"] .a10b-cfg b{display:block;font:600 12px var(--f-display);padding:0 10px 6px;color:var(--ink)}
+[id="10-lab-2"] .a10b-cfg span{display:block;padding:0 10px 0 22px;text-indent:-12px;white-space:pre-wrap;overflow-wrap:anywhere}
+[id="10-lab-2"] .a10b-cfg .cambia{background:var(--accent-soft);color:var(--accent);font-weight:600}
+[id="10-lab-2"] .a10b-cfg .error{background:var(--warm-soft);color:var(--warm);font-weight:600}
+[id="10-lab-2"] .a10b-cfg .dim{color:var(--muted)}
+[id="10-lab-2"] .a10b-chk{display:flex;gap:6px;align-items:center;font:500 .86rem var(--f-display)}
+</style>
+<div class="ctls">
+  <label class="ctl">Bajada de PLAN-500 <output id="a10b-bv">500 Mbps</output><input type="range" id="a10b-b" min="100" max="12000" step="50" value="500" aria-label="Velocidad de bajada del perfil PLAN-500 en Mbps"></label>
+  <label class="ctl">Subida de PLAN-500 <output id="a10b-sv">250 Mbps</output><input type="range" id="a10b-s" min="50" max="6000" step="50" value="250" aria-label="Velocidad de subida del perfil PLAN-500 en Mbps"></label>
+</div>
+<label class="a10b-chk"><input type="checkbox" id="a10b-k"> Sumarle 500 kbps a la bajada (un valor que no da megas exactos)</label>
+<div class="a10b-cols">
+  <pre class="a10b-cfg" id="a10b-dat"></pre>
+  <pre class="a10b-cfg" id="a10b-x"></pre>
+  <pre class="a10b-cfg" id="a10b-y"></pre>
+</div>
+<div class="readout texto" id="a10b-out" aria-live="polite"></div>
+<p class="hint">Las plantillas son las del proyecto del curso: la marca X escribe los kbps tal cual; la marca Y usa el filtro <code>megas</code>, que divide entre mil y, si no da exacto, deja los kbps con una <code>k</code>. Antes de las dos, <code>validar</code> revisa los datos contra el modelo YANG, que acepta de 64 a 10 000 000 kbps. Las marcas son ficticias.</p></div><div class="caso"><b>Un caso real</b><p>Un operador FTTH de la región tenía cuatro BNG y una costumbre: cuando había que cambiar algo, el ingeniero de turno copiaba la configuración del equipo que «estaba mejor» y la adaptaba a mano para los demás. Con los años, los cuatro equipos terminaron con diferencias que nadie podía explicar: un perfil con la subida distinta, un servidor RADIUS que solo uno conocía, un pool encadenado en dos y no en los otros. El día que uno falló y sus clientes pasaron al gemelo, parte de ellos quedó sin perfil. El operador pasó a describir los BNG en datos y plantillas, empezando por algo modesto: generar la configuración y compararla con la que corría, sin aplicar nada. La primera comparación encontró más de cuarenta diferencias; corregirlas llevó un mes, y desde entonces ninguna configuración se escribe a mano.</p></div><div class="ml"><b>En la práctica</b><p>Cuando alguien de otra área pregunta «¿qué velocidad tiene el plan de 500 en el BNG?», la respuesta ya no está en la consola de un equipo sino en un archivo que se puede leer en el navegador del repositorio, con la historia completa de cada cambio. Eso sirve para cosas muy concretas: finanzas puede confirmar que el perfil coincide con lo que se vende, atención puede ver desde cuándo un plan tiene cierta subida y auditoría puede revisar quién aprobó cada cambio. Para Noelia, el pool de la segunda etapa dejó de ser una tarde de consola: fue una solicitud con dos archivos cambiados, un diff generado de cinco líneas por equipo y una revisión de diez minutos.</p></div><div class="prose"><p>La idea con la que cierra este capítulo es el giro de toda la parte 4: <b>la configuración no se escribe, se genera; se cambian los datos y la plantilla produce el texto de cada equipo.</b></p></div><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué es la fuente de verdad de la configuración de un BNG y qué lugar ocupa la configuración que corre en el equipo?</summary><p>Es el único lugar donde cada dato es oficial: aquí, los archivos de datos del repositorio (o el inventario, para lo que ya vive ahí). La configuración del equipo es un resultado que se deriva de esos datos, no un lugar donde se cambian cosas.</p></details><details><summary>¿Por qué los nombres de los perfiles de velocidad son un contrato entre la configuración y RADIUS?</summary><p>Porque a los BNG de la marca X RADIUS les manda el nombre, por ejemplo <code>PLAN-500</code>, y el BNG busca un perfil con ese nombre exacto. Si en algún BNG falta o está mal escrito, las sesiones que lleguen ahí quedan sin perfil.</p></details><details><summary>En una plantilla de Jinja2, ¿qué diferencia hay entre <code>{{ … }}</code> y <code>{% … %}</code>?</summary><p><code>{{ … }}</code> escribe el valor de una variable (o de una expresión con filtros); <code>{% … %}</code> es una instrucción, como un bucle o una condición, que controla qué partes del texto se generan.</p></details><details><summary>¿Por qué conviene que la conversión de kbps a megas esté en la plantilla de la marca Y y no en los datos?</summary><p>Porque los datos son los mismos para todas las marcas y cada plantilla conoce las unidades de su equipo. Así un mismo dato sirve para la marca X, que pide kbps, y para la Y, que pide megas.</p></details><details><summary>Al revisar un cambio, ¿por qué se mira el diff de la configuración generada y no solo el de los datos?</summary><p>Porque muestra el efecto real: qué líneas van a entrar en qué equipos. Un cambio de datos que parece pequeño puede producir diferencias inesperadas en otro BNG, y eso solo se ve en el texto generado.</p></details><details><summary>¿Qué escribe la plantilla donde va el secreto RADIUS de un BNG, y cuándo se busca el valor?</summary><p>Una referencia a la bóveda, como <code>&lt;boveda:radius/BNG-NORTE-1&gt;</code>. El valor se busca en la bóveda en el momento de aplicar la configuración al equipo, y no aparece en el texto que se revisa.</p></details></div><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué reglas de sangría y de comillas tiene YAML, y por qué el valor <code>no</code> puede convertirse en un falso sin que lo pidas?<small>Pista: busca «YAML Norway problem».</small></li><li>¿Qué es la inyección de plantillas del lado del servidor y por qué no se le debe dar a un usuario la posibilidad de escribir una plantilla de Jinja2?<small>Pista: busca «server-side template injection Jinja2».</small></li><li>¿Qué diferencia hay entre un enfoque «declarativo» y uno «imperativo» en la automatización de redes?<small>Pista: busca «infraestructura como código declarativa imperativa».</small></li><li>¿Qué es NetBox y cómo se usa como fuente de verdad de una red?<small>Pista: busca «NetBox source of truth».</small></li><li>¿Cómo calcula Git las diferencias entre dos versiones de un archivo, y qué es el algoritmo de Myers?<small>Pista: busca «git diff Myers algorithm».</small></li></ol></div><div class="vids"><span>Para saber más</span><a class="vid" href="https://jinja.palletsprojects.com/en/stable/templates/" target="_blank" rel="noopener">Documentación de plantillas de Jinja2 (inglés) <small>referencia</small></a><a class="vid" href="https://docs.ansible.com/ansible/latest/collections/ansible/builtin/template_module.html" target="_blank" rel="noopener">El módulo template de Ansible (inglés) <small>referencia</small></a><a class="vid" href="https://aaramirez.github.io/telco/30-automatizacion-de-red.html" target="_blank" rel="noopener">Automatización de red, capítulo 30 de Cómo funciona un telco <small>lectura</small></a><a class="vid" href="https://aaramirez.github.io/gestores-de-olt/09-plantillas-de-planes.html" target="_blank" rel="noopener">Plantillas de planes, capítulo del curso Gestores de OLT <small>lectura</small></a><a class="vid" href="https://aaramirez.github.io/bng/07-asignacion-de-ip.html" target="_blank" rel="noopener">Asignación de direcciones: pools, IP fija e IPv6, capítulo del curso BNG <small>lectura</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const EQ={'BNG-NORTE-1':{par:'BNG-NORTE-2',rol:'principal',prio:200,cgnat:'203.0.113.0/26',coa:3799},'BNG-NORTE-2':{par:'BNG-NORTE-1',rol:'respaldo',prio:100,cgnat:'203.0.113.64/26',coa:3800}};
+  const POOLS=[['ACACIAS-CGN','cgnat','100.64.12.0/22','Las Acacias'],['CENTRO-CGN','cgnat','100.64.20.0/24','barrio antiguo, PPPoE'],['FIJAS-NORTE','fijas','198.51.100.0/25','IP fijas (las da RADIUS con Framed-IP-Address)'],['NORTE1-WAN6','ipv6','2001:db8:12ff::/48','enlace BNG-ONT en IPv6']];
+  const PERF=[['PLAN-200',200000,100000,0],['PLAN-500',500000,250000,0],['PLAN-1000',1000000,500000,0],['SUSPENDIDO',1000,1000,1]];
+  let agregar=false;
+  const ip2n=s=>s.split('.').reduce((a,b)=>a*256+(+b),0);
+  const red=c=>{const[p,l]=c.split('/');const n=ip2n(p),tam=2**(32-l);return{ini:n,fin:n+tam-1,tam:tam};};
+  const solapa=(a,b)=>{a=red(a);b=red(b);return a.ini<=b.fin&&b.ini<=a.fin;};
+  function render(nombre,d){
+    const e=EQ[nombre],L=[];
+    L.push('# '+nombre+' · marca X · generado desde config_bng/datos: no editar a mano','system name '+nombre,'redundancy peer '+e.par+' role '+e.rol+' priority '+e.prio,'!');
+    L.push('interface lag-1','  description "hacia AGR-NORTE-1 (clientes)"','  encapsulation qinq outer 2001,2010','!');
+    d.pools.filter(p=>p.en.indexOf(nombre)>=0).forEach(p=>{L.push('address-pool '+p.n,'  type '+p.t,'  prefix '+p.pf);if(p.ds)L.push('  description "'+p.ds+'"');L.push('!');});
+    PERF.forEach(p=>{L.push('subscriber-profile '+p[0],'  rate-limit downstream '+p[1]+' upstream '+p[2]);if(p[3])L.push('  http-redirect from-radius','  allow-only portal-pago dns');L.push('!');});
+    L.push('cgnat','  public-pool '+e.cgnat,'  ports-per-subscriber 2048','!','radius','  require-message-authenticator','  accounting interim-interval '+d.int);
+    L.push('  server radius-1 address 127.0.0.1 auth-port 1812 acct-port 1813 priority 1 key <boveda:radius/'+nombre+'>');
+    L.push('  server radius-2 address 127.0.0.1 auth-port 1822 acct-port 1823 priority 2 key <boveda:radius/'+nombre+'>');
+    L.push('  dynamic-authorization port '+e.coa,'    client 127.0.0.1 key <boveda:radius/'+nombre+'>','!');
+    return L;
+  }
+  function datos(orig){
+    const ambos=['BNG-NORTE-1','BNG-NORTE-2'];
+    const pools=POOLS.map(p=>({n:p[0],t:p[1],pf:p[2],ds:p[3],en:ambos}));
+    if(orig)return{int:900,pools:pools};
+    if(agregar){const en=[];if($('#a10a-n1').checked)en.push('BNG-NORTE-1');if($('#a10a-n2').checked)en.push('BNG-NORTE-2');
+      pools.unshift({n:$('#a10a-nom').value.trim(),t:'cgnat',pf:$('#a10a-blq').value,ds:'Las Acacias 2',en:en});}
+    return{int:+$('#a10a-int').value,pools:pools};
+  }
+  function diff(a,b){
+    const n=a.length,m=b.length,T=[];for(let i=0;i<=n;i++)T.push(new Array(m+1).fill(0));
+    for(let i=n-1;i>=0;i--)for(let j=m-1;j>=0;j--)T[i][j]=a[i]===b[j]?T[i+1][j+1]+1:Math.max(T[i+1][j],T[i][j+1]);
+    const out=[];let i=0,j=0;
+    while(i<n&&j<m){if(a[i]===b[j]){out.push([' ',a[i]]);i++;j++;}else if(T[i+1][j]>=T[i][j+1]){out.push(['-',a[i]]);i++;}else{out.push(['+',b[j]]);j++;}}
+    while(i<n)out.push(['-',a[i++]]);while(j<m)out.push(['+',b[j++]]);return out;
+  }
+  const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  const sin=k=>'<span class="dim">  … '+k+(k===1?' línea sin cambios':' líneas sin cambios')+'</span>';
+  function compacta(df){
+    const hay=df.some(x=>x[0]!==' ');
+    const cerca=df.map((x,i)=>df.slice(Math.max(0,i-2),i+3).some(y=>y[0]!==' '));
+    let h='',salto=0;
+    df.forEach((x,i)=>{
+      if(!(hay?cerca[i]:i<8)){salto++;return;}
+      if(salto){h+=sin(salto);salto=0;}
+      h+='<span class="'+(x[0]==='+'?'mas':x[0]==='-'?'menos':'')+'">'+(x[0]===' '?'  ':x[0]+' ')+esc(x[1])+'</span>';
+    });
+    if(salto)h+=sin(salto);
+    return h;
+  }
+  function calc(){
+    $('#a10a-gen').setAttribute('aria-pressed',agregar?'true':'false');
+    $('#a10a-gen').textContent=agregar?'Quitar el pool nuevo':'Agregar el pool nuevo';
+    const d0=datos(true),d1=datos(false),res=[];
+    [['BNG-NORTE-1','#a10a-c1'],['BNG-NORTE-2','#a10a-c2']].forEach(([nm,sel])=>{
+      const df=diff(render(nm,d0),render(nm,d1));
+      const mas=df.filter(x=>x[0]==='+').length,menos=df.filter(x=>x[0]==='-').length;
+      res.push([nm,mas,menos]);
+      $(sel).innerHTML='<b>'+nm+'.cfg · '+(mas||menos?'+'+mas+' / −'+menos:'sin cambios')+'</b>'+compacta(df);
+    });
+    const av=[];
+    if(agregar){
+      const z=d1.pools[0],b=z.pf;
+      if(!/^[A-Z0-9][A-Z0-9-]{0,31}$/.test(z.n))av.push('El modelo YANG solo admite mayúsculas, números y guiones en el nombre del pool (y hasta 32 caracteres).');
+      if(POOLS.some(p=>p[0]===z.n))av.push('Ya existe un pool llamado '+z.n+': la lista del modelo no admite dos con la misma clave.');
+      POOLS.filter(p=>p[1]!=='ipv6').forEach(p=>{if(solapa(b,p[2]))av.push(b+' se pisa con '+p[0]+' ('+p[2]+')'+(p[1]==='fijas'?': el pool prestaría la dirección fija de un cliente.':': el BNG podría prestar la misma dirección a dos casas.'));});
+      if(!solapa(b,'100.64.0.0/16')&&!solapa(b,'198.51.100.0/25')&&z.en.indexOf('BNG-NORTE-1')>=0)av.push(b+' está fuera de 100.64.0.0/16, el bloque que BNG-NORTE-1 anuncia al core: el tráfico de vuelta no encontraría el camino.');
+      if(z.en.length===1)av.push('El pool está en un solo BNG del par: si '+z.en[0]+' falla, su gemelo no podrá atender esas casas con sus direcciones.');
+      if(!z.en.length)av.push('No marcaste ningún BNG: el pool no entra en ningún lado.');
+    }
+    let o='<span class="big">'+res.map(r=>r[0]+': +'+r[1]+' / −'+r[2]).join(' · ')+'</span>';
+    if(!agregar&&d1.int===900)o+='<span>Los datos están como en el repositorio. Agrega el pool nuevo o cambia el intervalo de avisos.</span>';
+    if(d1.int!==900)o+='<span>El intervalo de avisos está en <code>comun.yaml</code>: cambia una línea en cada BNG del operador, no solo en estos dos.</span>';
+    if(agregar){
+      if(av.length)o+=av.map(t=>'<span class="warn">'+t+'</span>').join('')+'<span>Ningún equipo se tocó: el problema se ve en el texto generado, antes de desplegar. El capítulo 12 convierte cada una de estas revisiones en una prueba automática.</span>';
+      else{o+='<span class="ok">El pool nuevo entra igual en los dos BNG del par: las mismas 5 líneas en cada uno.</span>';
+        if(red(d1.pools[0].pf).tam<512)o+='<span>Bloque válido pero chico: '+red(d1.pools[0].pf).tam+' direcciones para la segunda etapa. Funciona, aunque se llenará antes.</span>';}
+    }
+    $('#a10a-out').innerHTML=o;
+  }
+  $('#a10a-gen').addEventListener('click',()=>{agregar=!agregar;calc();});
+  $('#a10a-rei').addEventListener('click',()=>{agregar=false;$('#a10a-blq').selectedIndex=0;$('#a10a-nom').value='ACACIAS-2-CGN';$('#a10a-int').selectedIndex=0;$('#a10a-n1').checked=true;$('#a10a-n2').checked=true;calc();});
+  ['#a10a-blq','#a10a-int','#a10a-n1','#a10a-n2'].forEach(s=>$(s).addEventListener('change',calc));
+  $('#a10a-nom').addEventListener('input',calc);
+  calc();
+})();
+</script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const f=n=>n.toLocaleString('es');
+  const megas=k=>k%1000===0?(k/1000)+'m':k+'k';
+  const BASE={b:500000,s:250000};
+  function lineas(v){
+    return{
+      D:['# config_bng/datos/comun.yaml','perfil:','  - nombre: PLAN-200','    bajada-kbps: 200000','    subida-kbps: 100000','  - nombre: PLAN-500','    bajada-kbps: '+v.b,'    subida-kbps: '+v.s],
+      X:['# BNG-NORTE-1 · marca X','subscriber-profile PLAN-200','  rate-limit downstream 200000 upstream 100000','!','subscriber-profile PLAN-500','  rate-limit downstream '+v.b+' upstream '+v.s,'!'],
+      Y:['## BNG-SUR-1 (marca Y)','qos-policy PLAN-200 down=200m up=100m','qos-policy PLAN-500 down='+megas(v.b)+' up='+megas(v.s)]
+    };
+  }
+  function pinta(sel,titulo,act,base,error){
+    let h='<b>'+titulo+'</b>',n=0;
+    if(error){h+=act.slice(0,1).map(l=>'<span class="dim">'+l+'</span>').join('')+'<span class="error">✗ no se genera: '+error+'</span>';$(sel).innerHTML=h;return 0;}
+    act.forEach((l,i)=>{const c=l!==base[i];if(c)n++;h+='<span class="'+(c?'cambia':(i===0?'dim':''))+'">'+l.replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</span>';});
+    $(sel).innerHTML=h;return n;
+  }
+  function calc(){
+    const b=+$('#a10b-b').value*1000+($('#a10b-k').checked?500:0), s=+$('#a10b-s').value*1000;
+    $('#a10b-bv').textContent=f(+$('#a10b-b').value)+' Mbps';$('#a10b-sv').textContent=f(+$('#a10b-s').value)+' Mbps';
+    const v={b:b,s:s},a=lineas(v),o0=lineas(BASE);
+    const fuera=[];if(b>10000000)fuera.push('bajada-kbps '+f(b)+' fuera del rango 64..10000000');if(s>10000000)fuera.push('subida-kbps '+f(s)+' fuera del rango');
+    const err=fuera.length?fuera.join('; '):'';
+    const nd=pinta('#a10b-dat','Los datos (un solo lugar)',a.D,o0.D,'');
+    const nx=pinta('#a10b-x','marca_x.j2 → BNG-NORTE-1',a.X,o0.X,err);
+    const ny=pinta('#a10b-y','marca_y.j2 → BNG-SUR-1',a.Y,o0.Y,err);
+    let o;
+    if(err)o='<span class="warn">validar se detiene: '+err+'. Ninguna de las dos plantillas llega a correr y ningún equipo se toca.</span><span>El modelo YANG del curso acepta hasta 10 Gbps por perfil; el error aparece en la computadora de quien hizo el cambio, no en la ventana de mantenimiento.</span>';
+    else{
+      o='<span class="big">'+nd+' dato'+(nd===1?'':'s')+' cambiado'+(nd===1?'':'s')+' → '+nx+' línea'+(nx===1?'':'s')+' en la marca X · '+ny+' en la marca Y</span>';
+      if(!nd)o+='<span>Mueve un deslizador: cambias los datos, no la configuración de ningún equipo.</span>';
+      else o+='<span>La marca X escribe '+f(b)+' kbps tal cual; la marca Y lo escribe como <code>'+megas(b)+'</code>. El dato es uno solo.</span>';
+      if(b%1000)o+='<span>'+f(b)+' kbps no da megas exactos: el filtro <code>megas</code> no redondea (eso cambiaría el plan sin avisar), deja <code>'+megas(b)+'</code>, que la marca Y también entiende.</span>';
+      if(s>b)o+='<span class="warn">La subida quedó más alta que la bajada: el modelo y las dos plantillas lo aceptan, pero ningún plan de Fibra Ejemplo es así. Es el tipo de error que atrapa una prueba de los datos (capítulo 12), o una regla <code>must</code> en el modelo (capítulo 11).</span>';
+    }
+    $('#a10b-out').innerHTML=o;
+  }
+  ['#a10b-b','#a10b-s'].forEach(s=>$(s).addEventListener('input',calc));
+  $('#a10b-k').addEventListener('change',calc);
+  calc();
+})();
+</script>
+</body>
+</html>

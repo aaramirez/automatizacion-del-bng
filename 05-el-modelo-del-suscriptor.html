@@ -1,0 +1,650 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>El modelo del suscriptor · Automatizar el BNG: RADIUS, políticas y configuración como código · Automatizar el BNG: RADIUS, políticas y configuración como código</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Cómo se construye el software que gestiona los BNG de un operador: el servidor RADIUS y su base de suscriptores, los atributos de cada fabricante, el servicio que convierte las órdenes del negocio en RADIUS y CoA, la contabilidad, la configuración del BNG como código con plantillas, NETCONF y gNMI, y la escala, la seguridad, las pruebas y la operación de todo eso.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="el-modelo-del-suscriptor">
+<header class="topbar"><a class="brand" href="index.html"><b>Automatizar</b> el BNG</a><span class="eyebrow">Curso visual e interactivo · Telco</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 05 DE 16</span><h1>El modelo de datos del suscriptor: identidad, plan y estado</h1><p class="lede">El servidor RADIUS contesta en milésimas de segundo porque no piensa: busca una ficha y la copia en atributos. Este capítulo diseña esa ficha: cómo se reconoce a cada casa, cómo se escribe el plan una sola vez, qué estados puede tener un servicio y quién manda cuando la base y el BSS no coinciden.</p></header>
+<section><div class="prose"><p>Martes, 9:15. Ramiro, el desarrollador líder del servidor RADIUS de Fibra Ejemplo, tiene en la pantalla la primera versión de la base de suscriptores: una tabla con una fila por casa de Las Acacias y once columnas. Funciona: el servidor ya contesta a <code>BNG-NORTE-1</code> con el plan de cada casa.</p><p>Noelia, la ingeniera de red dueña de la configuración de los BNG, se sienta a su lado y hace tres preguntas en un minuto. «¿Qué pasa si mañana cambia la velocidad del plan de 200? ¿Lo cambias en 205 filas?». «¿Dónde está el estado "en prueba"? Comercial quiere regalar una semana». «Y si la base se corrompe a las tres de la mañana, ¿de dónde la sacas?». Ramiro toma nota de las tres. Las respuestas son este capítulo.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en la recepción de un hotel. Para cada huésped hay una ficha con tres datos que importan: <b>quién es</b> (el nombre, o el número de la habitación si es un congreso que reservó el piso entero), <b>qué tarifa tiene</b> (y la tarifa no se escribe en cada ficha con sus veinte condiciones: dice «tarifa corporativa», y las condiciones están en una carpeta aparte) y <b>en qué situación está</b> (con reserva, alojado, con la cuenta impaga, ya salió). La ficha no es la contabilidad del hotel: es una copia rápida que la recepción usa para atender al momento. Si se pierde, se vuelve a armar con los libros de la administración.</p></div><div class="prose"><p>En la base de suscriptores, la identidad es la llave de búsqueda, la tarifa es el <b>plan</b> y la situación es el <b>estado</b>. La administración es el <b>BSS</b> (<i>Business Support Systems</i>, sistemas de soporte al negocio), donde están la venta, la facturación y la cobranza.</p></div></section>
+<section><h2>La identidad: usuario y clave, o la línea</h2><div class="prose"><p>Cuando el <b>BNG</b> (<i>Broadband Network Gateway</i>, pasarela de red de banda ancha) abre una sesión, le manda al servidor <b>RADIUS</b> (<i>Remote Authentication Dial-In User Service</i>, servicio de autenticación remota de usuarios por marcación) un Access-Request. Lo primero que hace el servidor es decidir <b>de quién es ese pedido</b>. Esa decisión depende del tipo de sesión, como explica el capítulo <a href="03-radius-en-bytes.html">Un servidor RADIUS para el BNG en Python</a>, y define la columna más importante de la tabla: la llave.</p><h3>En PPPoE, el usuario y la clave</h3><p>Con <b>PPPoE</b> (<i>Point-to-Point Protocol over Ethernet</i>, protocolo punto a punto sobre Ethernet), el router de la casa se presenta con un usuario y una clave, como <code>jgomez@fibraejemplo</code>. La llave es el usuario. Con <b>PAP</b> (<i>Password Authentication Protocol</i>, protocolo de autenticación por clave) el servidor podría guardar solo un resumen (<i>hash</i>) de la clave; con <b>CHAP</b> (<i>Challenge Handshake Authentication Protocol</i>, protocolo de autenticación por desafío) necesita la clave en claro para calcular la respuesta al desafío. Por culpa de CHAP, muchas bases la guardan en claro, y entonces esa columna se trata como un secreto.</p><p>El usuario solo no alcanza: una clave copiada a otra casa funcionaría igual. Por eso la ficha puede atar el usuario a la línea que informa la OLT: «este usuario solo entra por tal circuito». En el proyecto del curso, <code>jgomez@fibraejemplo</code> está atado a su línea y <code>lparedes@fibraejemplo</code> no, a propósito, para ver la diferencia.</p><h3>En IPoE, la línea</h3><p>Con <b>IPoE</b> (<i>IP over Ethernet</i>, IP sobre Ethernet) no hay usuario ni clave: la casa pide su dirección por <b>DHCP</b> (<i>Dynamic Host Configuration Protocol</i>, protocolo de configuración dinámica de equipos) y la <b>OLT</b> (<i>Optical Line Terminal</i>, terminal de línea óptica) agrega a ese pedido la opción 82 con dos datos:</p><ul><li>el <b>Circuit-ID</b> (identificador de circuito), que dice por qué puerto físico entró el pedido: <code>OLT-NORTE-1 xpon 0/5/3:1</code>;</li><li>el <b>Remote-ID</b> (identificador remoto), que en Fibra Ejemplo es el número de serie de la <b>ONT</b> (<i>Optical Network Terminal</i>, terminal de red óptica), el equipo de fibra de la casa: <code>EJMP0001A2B3</code>.</li></ul><p>El BNG los pasa a RADIUS como <code>ADSL-Agent-Circuit-Id</code> y <code>ADSL-Agent-Remote-Id</code> (los atributos de la <a href="https://www.rfc-editor.org/rfc/rfc4679" target="_blank" rel="noopener">RFC 4679</a>, que conservan el nombre de la época del cobre) y, en Fibra Ejemplo, copia el circuito también en el <code>User-Name</code>. La llave de la ficha es, entonces, <b>la línea</b>.</p><p>Esto tiene una consecuencia práctica que conviene entender bien: con IPoE, <b>la ficha no es de la persona, es del puerto</b>. Si Elena se muda y otra familia se instala en la casa 14 con la misma fibra y la misma posición en la OLT, el pedido llega con el mismo Circuit-ID. Por eso un cambio de titular es siempre una baja y un alta en la base, aunque nadie toque un cable.</p><h3>Por línea o por ONT</h3><p>También se podría reconocer a la casa por el número de serie de la ONT, el Remote-ID. Cada llave tiene su falla: la línea cambia si alguien mueve la ONT a otra posición de la OLT, y la serie cambia si se reemplaza la ONT por una avería. En los dos casos, la casa pide y nadie la reconoce. Fibra Ejemplo usa la línea como llave y guarda el número de serie como dato de control: si llega un pedido de la línea correcta con una ONT distinta de la esperada, el servidor acepta, pero deja un aviso para que alguien revise el inventario. El curso <a href="https://aaramirez.github.io/gestores-de-olt/temario.html" target="_blank" rel="noopener">Gestores de OLT</a> cuenta el caso de la casa 196, a la que le cambiaron la ONT y la posición (<code>0/5/3/24</code> pasó a <code>0/5/3/29</code>) sin que nadie avisara a RADIUS: con la línea como llave, esa casa quedó sin servicio hasta que la ficha se corrigió.</p></div><figure class="fig fig-esquema" id="05-diagrama-1"><div class="lienzo"><svg viewBox="0 0 920 400" style="min-width:760px" role="img" aria-label="Tres pedidos RADIUS y la llave con que el servidor busca la ficha: un pedido PPPoE se busca por el usuario jgomez@fibraejemplo y se comprueba la línea a la que está atado; un pedido IPoE de Elena se busca por la línea OLT-NORTE-1 xpon 0/5/3:1 y se comprueba la serie EJMP0001A2B3; un pedido IPoE por la misma línea con una ONT de reemplazo encuentra la ficha, pero la serie no coincide y el servidor acepta y deja un aviso para el inventario">
+  <defs>
+    <marker id="a51-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--muted)"/></marker>
+  </defs>
+  <text x="160" y="22" text-anchor="middle" class="t t-xs t-b t-m">LLEGA EL ACCESS-REQUEST</text>
+  <text x="455" y="22" text-anchor="middle" class="t t-xs t-b t-m">EL SERVIDOR ELIGE LA LLAVE</text>
+  <text x="760" y="22" text-anchor="middle" class="t t-xs t-b t-m">ENCUENTRA LA FICHA Y COMPRUEBA</text>
+
+  
+  <rect x="10" y="36" width="300" height="100" rx="10" class="caja"/>
+  <text x="24" y="58" class="t t-b">PPPoE · un barrio antiguo</text>
+  <text x="24" y="80" class="t t-s t-mono"><tspan class="k-apl t-b">User-Name</tspan> = jgomez@fibraejemplo</text>
+  <text x="24" y="100" class="t t-s t-mono">CHAP-Password = (la prueba)</text>
+  <text x="24" y="120" class="t t-s t-mono">Agent-Circuit-Id = …xpon 0/1/2:7</text>
+  <line x1="312" y1="86" x2="374" y2="86" class="ln" marker-end="url(#a51-fl)"/>
+  <rect x="378" y="60" width="154" height="52" rx="26" class="c-apl"/>
+  <text x="455" y="83" text-anchor="middle" class="t t-b">llave = usuario</text>
+  <text x="455" y="100" text-anchor="middle" class="t t-s">la clave se comprueba</text>
+  <line x1="534" y1="86" x2="596" y2="86" class="ln" marker-end="url(#a51-fl)"/>
+  <rect x="600" y="36" width="310" height="100" rx="10" class="caja"/>
+  <text x="614" y="58" class="t t-b">Ficha de jgomez@fibraejemplo</text>
+  <text x="614" y="80" class="t t-s">plan · estado · clave</text>
+  <text x="614" y="102" class="t t-s">control: ¿entra por la línea esperada?</text>
+  <text x="614" y="122" class="t t-s k-enl t-b">0/1/2:7 = 0/1/2:7 · coincide</text>
+
+  
+  <rect x="10" y="152" width="300" height="100" rx="10" class="caja"/>
+  <text x="24" y="174" class="t t-b">IPoE · casa 14 de Elena</text>
+  <text x="24" y="196" class="t t-s t-mono"><tspan class="k-apl t-b">User-Name</tspan> = OLT-NORTE-1 xpon 0/5/3:1</text>
+  <text x="24" y="216" class="t t-s t-mono">Agent-Circuit-Id = (la misma línea)</text>
+  <text x="24" y="236" class="t t-s t-mono">Agent-Remote-Id = EJMP0001A2B3</text>
+  <line x1="312" y1="202" x2="374" y2="202" class="ln" marker-end="url(#a51-fl)"/>
+  <rect x="378" y="176" width="154" height="52" rx="26" class="c-apl"/>
+  <text x="455" y="199" text-anchor="middle" class="t t-b">llave = línea</text>
+  <text x="455" y="216" text-anchor="middle" class="t t-s">no hay clave real</text>
+  <line x1="534" y1="202" x2="596" y2="202" class="ln" marker-end="url(#a51-fl)"/>
+  <rect x="600" y="152" width="310" height="100" rx="10" class="caja"/>
+  <text x="614" y="174" class="t t-b">Ficha de 0/5/3:1 · cuenta 48211</text>
+  <text x="614" y="196" class="t t-s">PLAN-200 · activo</text>
+  <text x="614" y="218" class="t t-s">control: ¿es la ONT esperada?</text>
+  <text x="614" y="238" class="t t-s k-enl t-b">EJMP0001A2B3 · coincide</text>
+
+  
+  <rect x="10" y="268" width="300" height="100" rx="10" class="caja"/>
+  <text x="24" y="290" class="t t-b">IPoE · la misma casa, ONT nueva</text>
+  <text x="24" y="312" class="t t-s t-mono"><tspan class="k-apl t-b">User-Name</tspan> = OLT-NORTE-1 xpon 0/5/3:1</text>
+  <text x="24" y="332" class="t t-s t-mono">Agent-Circuit-Id = (la misma línea)</text>
+  <text x="24" y="352" class="t t-s t-mono">Agent-Remote-Id = EJMP0003B114</text>
+  <line x1="312" y1="318" x2="374" y2="318" class="ln" marker-end="url(#a51-fl)"/>
+  <rect x="378" y="292" width="154" height="52" rx="26" class="c-apl"/>
+  <text x="455" y="315" text-anchor="middle" class="t t-b">llave = línea</text>
+  <text x="455" y="332" text-anchor="middle" class="t t-s">encuentra la ficha</text>
+  <line x1="534" y1="318" x2="596" y2="318" class="ln" marker-end="url(#a51-fl)"/>
+  <rect x="600" y="268" width="310" height="100" rx="10" class="d-sis"/>
+  <text x="614" y="290" class="t t-b">Ficha de la línea 0/5/3:1</text>
+  <text x="614" y="312" class="t t-s">serie esperada EJMP0001A2B3</text>
+  <text x="614" y="334" class="t t-s k-sis t-b">no coincide: acepta igual y deja</text>
+  <text x="614" y="352" class="t t-s k-sis t-b">un aviso para revisar el inventario</text>
+
+  <text x="460" y="392" text-anchor="middle" class="t t-s t-m">La llave decide qué ficha se lee; los datos de control solo generan avisos.</text>
+</svg></div><figcaption><b>Tres pedidos, una llave.</b> A la izquierda, tres Access-Request que llegan al servidor: uno PPPoE, con usuario y clave; uno IPoE, con el circuito <code>OLT-NORTE-1 xpon 0/5/3:1</code> y la serie <code>EJMP0001A2B3</code>; y otro IPoE de una casa cuya ONT se reemplazó. En el centro, el servidor elige la llave según el tipo de sesión: el usuario en PPPoE, la línea en IPoE. A la derecha, la ficha que encuentra, con los datos de control que se comparan después (la línea esperada para el usuario PPPoE, la serie esperada para la línea IPoE). La tercera fila termina en un aviso: la línea coincide, la serie no.</figcaption></figure></section>
+<section><h2>El plan como grupo: lo común en un lugar, la excepción en la ficha</h2><div class="prose"><p>Volvamos a la primera pregunta de Noelia: si cambia el plan de 200, ¿hay que tocar 205 filas? Con la tabla de once columnas de Ramiro, sí: cada fila tiene escritos el pool, el intervalo de contabilidad y la política del BNG. El arreglo es el mismo que el hotel con sus tarifas: <b>el plan se escribe una vez, como grupo, y la ficha solo dice a qué grupo pertenece</b>.</p><p>El grupo <code>PLAN-200</code> guarda lo que tienen en común todas las casas con ese plan:</p><ul><li>la política del BNG, <code>PLAN-200</code>, que el capítulo <a href="04-diccionarios-y-vsa.html">Diccionarios y atributos de fabricante (VSA)</a> traduce al atributo de cada marca;</li><li>el pool de direcciones, <code>ACACIAS-CGN</code>;</li><li>el intervalo de avisos de contabilidad, 900 segundos.</li></ul><p>La ficha de Elena, en cambio, solo dice «línea <code>0/5/3:1</code>, grupo <code>PLAN-200</code>, estado activo». Si mañana el pool cambia de nombre o el plan pasa a otra política, se cambia el grupo y las 205 casas lo heredan en su siguiente sesión. Las sesiones que ya están abiertas no se enteran solas: para ellas hace falta un CoA, que es tema del capítulo <a href="07-coa-desde-el-codigo.html">CoA y Disconnect desde el código</a>.</p><h3>Las excepciones</h3><p>Lo que es propio de una sola casa va en la ficha, y <b>pisa</b> lo que dice el grupo: una dirección fija, un plan temporal por un reclamo (con fecha de vencimiento, no un atributo suelto que nadie recuerda quitar), un intervalo de contabilidad más corto para una casa que soporte sigue de cerca. La regla de diseño es que <b>las excepciones sean pocas y visibles</b>. Una base donde la mitad de las fichas tiene atributos sueltos ya no tiene planes: tiene 205 configuraciones distintas. Por eso conviene que la base acepte un conjunto cerrado de excepciones y no cualquier atributo.</p></div><figure class="fig fig-esquema" id="05-diagrama-2"><div class="lienzo"><svg viewBox="0 0 920 360" style="min-width:760px" role="img" aria-label="De dónde sale cada atributo del Access-Accept de la Farmacia Las Acacias: abajo el grupo PLAN-500 aporta la política, el pool ACACIAS-CGN y el intervalo de 900 segundos; en el medio la ficha agrega la IP fija 198.51.100.30 y anula el pool; arriba el estado activo no cambia nada, pero si fuera suspendido reemplazaría la política por SUSPENDIDO; a la derecha la respuesta final con el color de la capa de cada atributo">
+  <defs>
+    <marker id="a52-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--muted)"/></marker>
+  </defs>
+  
+  <rect x="20" y="24" width="500" height="92" rx="10" class="c-apl"/>
+  <text x="36" y="46" class="t t-xs t-b k-apl">3 · EL ESTADO TIENE LA ÚLTIMA PALABRA</text>
+  <text x="36" y="70" class="t t-b">Estado: activo</text>
+  <text x="36" y="90" class="t t-s">no cambia nada de lo que viene de abajo</text>
+  <rect x="300" y="56" width="206" height="46" rx="8" class="caja" style="stroke-dasharray:4 4"/>
+  <text x="312" y="75" class="t t-s">si fuera suspendido:</text>
+  <text x="312" y="93" class="t t-s t-mono">Política = SUSPENDIDO</text>
+  
+  <rect x="20" y="130" width="500" height="92" rx="10" class="c-tra"/>
+  <text x="36" y="152" class="t t-xs t-b k-tra">2 · LA FICHA AGREGA O PISA</text>
+  <text x="36" y="176" class="t t-b">Farmacia Las Acacias · contrato con IP fija</text>
+  <text x="36" y="198" class="t t-s t-mono">+ Framed-IP-Address = 198.51.100.30</text>
+  <text x="300" y="198" class="t t-s t-mono">− Framed-Pool</text>
+  <line x1="298" y1="194" x2="398" y2="194" class="ln s-tra" style="stroke-width:2"/>
+  
+  <rect x="20" y="236" width="500" height="100" rx="10" class="c-red"/>
+  <text x="36" y="258" class="t t-xs t-b k-red">1 · EL GRUPO DA LA BASE</text>
+  <text x="36" y="282" class="t t-b">Grupo PLAN-500 · igual para todas sus casas</text>
+  <text x="36" y="304" class="t t-s t-mono">Política = PLAN-500</text>
+  <text x="220" y="304" class="t t-s t-mono">Framed-Pool = ACACIAS-CGN</text>
+  <text x="36" y="324" class="t t-s t-mono">Acct-Interim-Interval = 900</text>
+
+  <line x1="524" y1="180" x2="580" y2="180" class="ln" marker-end="url(#a52-fl)"/>
+  
+  <rect x="586" y="60" width="320" height="236" rx="10" class="caja"/>
+  <text x="602" y="86" class="t t-b">Access-Accept final</text>
+  <circle cx="610" cy="118" r="6" class="c-red"/><text x="624" y="122" class="t t-s t-mono">Política = "PLAN-500"</text>
+  <circle cx="610" cy="148" r="6" class="c-tra"/><text x="624" y="152" class="t t-s t-mono">Framed-IP-Address = 198.51.100.30</text>
+  <circle cx="610" cy="178" r="6" class="c-red"/><text x="624" y="182" class="t t-s t-mono">Acct-Interim-Interval = 900</text>
+  <text x="604" y="212" class="t t-s t-m">sin Framed-Pool: una fija no sale del pool</text>
+  <line x1="600" y1="230" x2="892" y2="230" class="ln ln-d"/>
+  <circle cx="610" cy="256" r="6" class="c-apl"/><text x="624" y="260" class="t t-s">el estado activo no agregó nada;</text>
+  <text x="624" y="278" class="t t-s">suspendido cambiaría solo la política</text>
+  <text x="460" y="354" text-anchor="middle" class="t t-s t-m">Leer de abajo hacia arriba: cada capa puede agregar atributos o reemplazar los de la capa anterior.</text>
+</svg></div><figcaption><b>De dónde sale cada atributo de la respuesta.</b> Tres capas apiladas. Abajo, el grupo <code>PLAN-500</code>, con la política, el pool <code>ACACIAS-CGN</code> y el intervalo de 900 segundos. En el medio, la ficha de un cliente con dirección fija, que agrega <code>Framed-IP-Address = 198.51.100.30</code> y tacha el pool, porque una dirección fija no sale del pool. Arriba, el estado: si el servicio estuviera suspendido, la política se reemplazaría por <code>SUSPENDIDO</code>. A la derecha, el Access-Accept final, con una marca de color junto a cada atributo que dice de qué capa salió.</figcaption></figure><div class="prose"><p>En el orden de la figura está la regla completa: <b>el grupo da la base, la ficha agrega o pisa, y el estado tiene la última palabra</b>. Un cliente suspendido con dirección fija conserva su dirección, pero recibe la política <code>SUSPENDIDO</code>.</p></div></section>
+<section><h2>Los estados del servicio</h2><div class="prose"><p>La segunda pregunta de Noelia, el estado «en prueba», destapa algo más grande. En la primera versión, la tabla tenía una columna <code>activo</code> que valía sí o no. Con eso no se distingue a un cliente que no pagó (que debe llegar al portal de pago) de uno dado de baja (que no debe entrar) ni de uno recién instalado (que tiene que ver la página de activación). Hacen falta <b>estados</b> con nombre, y reglas sobre cómo se pasa de uno a otro.</p><p>El servicio de Fibra Ejemplo tiene cinco:</p><div class="tbl"><table><thead><tr><th>Estado</th><th>Qué quiere decir</th><th>Qué responde RADIUS</th></tr></thead><tbody><tr><td><code>en-portal</code></td><td>La línea está instalada, pero el contrato todavía no se activó</td><td>Access-Accept con la política <code>SUSPENDIDO</code> y la dirección del portal de activación</td></tr><tr><td><code>en-prueba</code></td><td>Prueba gratis de siete días</td><td>Access-Accept con el plan y un <code>Session-Timeout</code> igual a los segundos que faltan para que venza</td></tr><tr><td><code>activo</code></td><td>Al día</td><td>Access-Accept con el plan (<code>PLAN-200</code> o <code>PLAN-500</code>)</td></tr><tr><td><code>suspendido</code></td><td>Factura vencida y plazo de gracia cumplido</td><td>Access-Accept con la política <code>SUSPENDIDO</code> y la dirección del portal de pago</td></tr><tr><td><code>baja</code></td><td>El contrato terminó</td><td>Access-Reject</td></tr></tbody></table></div><p>Fíjate en dos cosas de la tabla. La primera ya la explicó el curso <a href="https://aaramirez.github.io/bng/05-radius.html" target="_blank" rel="noopener">BNG</a>: a quien no pagó <b>no se lo rechaza</b>, porque sin sesión no podría llegar al portal para pagar. El rechazo queda para lo que de verdad no debe entrar: una baja, o una línea que no está en la base. La segunda es que <code>en-portal</code> y <code>suspendido</code> usan la misma política del BNG, con distinto destino. El BNG no sabe nada de contratos: aplica el jardín amurallado de <code>SUSPENDIDO</code> y redirige adonde le diga la respuesta.</p><h3>Las transiciones son explícitas</h3><p>Un estado no se escribe a mano: <b>se llega a él por un evento</b>. Esto es lo que se conoce como <b>máquina de estados</b> (<i>state machine</i>): un conjunto cerrado de estados y una tabla que dice, para cada estado y cada evento, a qué estado se pasa. Lo que no está en la tabla no se puede hacer.</p><div class="tbl"><table><thead><tr><th>Desde</th><th>Evento</th><th>Hacia</th></tr></thead><tbody><tr><td><code>en-portal</code></td><td><code>activar</code> (primer pago)</td><td><code>activo</code></td></tr><tr><td><code>en-portal</code></td><td><code>prueba</code> (prueba gratis)</td><td><code>en-prueba</code></td></tr><tr><td><code>en-prueba</code></td><td><code>pago</code> o <code>activar</code> (contrata)</td><td><code>activo</code></td></tr><tr><td><code>en-prueba</code></td><td><code>fin-prueba</code> (vence la prueba)</td><td><code>en-portal</code></td></tr><tr><td><code>activo</code></td><td><code>mora</code></td><td><code>suspendido</code></td></tr><tr><td><code>suspendido</code></td><td><code>pago</code></td><td><code>activo</code></td></tr><tr><td><code>activo</code></td><td><code>pago</code></td><td><code>activo</code> (no cambia nada)</td></tr><tr><td><code>suspendido</code></td><td><code>mora</code></td><td><code>suspendido</code> (no cambia nada)</td></tr><tr><td>cualquiera menos <code>baja</code></td><td><code>baja</code></td><td><code>baja</code></td></tr></tbody></table></div><p>¿Por qué tanta formalidad? Porque los eventos llegan desordenados y repetidos (capítulo <a href="08-el-servicio-de-ordenes.html">El servicio de órdenes</a>), y con la tabla cada caso raro tiene una respuesta clara. <b>Un pago a un cliente activo</b> no cambia nada: la transición de <code>activo</code> a <code>activo</code> está a propósito, y por eso repetir un pago es inofensivo. <b>Una mora a un cliente en prueba</b> no tiene transición: es un error del negocio, el estado no cambia y el evento queda para revisión. <b>Cualquier evento a una baja</b> se rechaza: para volver hace falta un alta nueva.</p><p>Y cada transición tiene un efecto sobre la sesión abierta: pasar de <code>activo</code> a <code>suspendido</code> exige un CoA con la política nueva; pasar a <code>baja</code>, un Disconnect. La máquina de estados sabe qué orden mandar al BNG en cada caso.</p></div><figure class="fig fig-esquema" id="05-diagrama-3"><div class="lienzo"><svg viewBox="0 0 920 430" style="min-width:760px" role="img" aria-label="Máquina de estados del servicio. Cinco estados: en-portal, en-prueba, activo, suspendido y baja. Transiciones: activar, de en-portal a activo; prueba, de en-portal a en-prueba; pago o activar, de en-prueba a activo; fin-prueba, de en-prueba a en-portal; mora de activo a suspendido, con un CoA con SUSPENDIDO; pago de suspendido a activo, con un CoA con el plan; y baja desde cualquier estado, con un Disconnect. Cada estado indica su respuesta de RADIUS: Accept con el portal de activación, Accept con plan y Session-Timeout, Accept con plan, Accept con SUSPENDIDO, o Reject">
+  <defs>
+    <marker id="a53-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--muted)"/></marker>
+    <marker id="a53-fl-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+  </defs>
+  
+  <path d="M200 210 L346 210" class="ln" marker-end="url(#a53-fl)"/>
+  <text x="273" y="202" text-anchor="middle" class="t t-s t-b">activar</text>
+  <text x="273" y="228" text-anchor="middle" class="t t-s k-apl">CoA con el plan</text>
+  <path d="M160 180 L330 78" class="ln" marker-end="url(#a53-fl)"/>
+  <text x="220" y="124" text-anchor="middle" class="t t-s t-b">prueba</text>
+  <path d="M314 48 C200 48 108 90 108 178" class="ln" marker-end="url(#a53-fl)"/>
+  <text x="196" y="24" text-anchor="middle" class="t t-s t-b">fin-prueba</text>
+  <text x="196" y="39" text-anchor="middle" class="t t-s t-m">(la sesión vence sola)</text>
+  <path d="M420 92 L420 180" class="ln" marker-end="url(#a53-fl)"/>
+  <text x="430" y="134" class="t t-s t-b">pago o activar</text>
+  <text x="430" y="150" class="t t-s k-apl">CoA sin vencimiento</text>
+  <path d="M492 198 L636 198" class="ln s-apl" style="stroke-width:2" marker-end="url(#a53-fl-apl)"/>
+  <text x="564" y="176" text-anchor="middle" class="t t-s t-b">mora</text>
+  <text x="564" y="191" text-anchor="middle" class="t t-s k-apl">CoA con SUSPENDIDO</text>
+  <path d="M640 226 L496 226" class="ln s-apl" style="stroke-width:2" marker-end="url(#a53-fl-apl)"/>
+  <text x="568" y="244" text-anchor="middle" class="t t-s t-b">pago</text>
+  <text x="568" y="259" text-anchor="middle" class="t t-s k-apl">CoA con el plan</text>
+  <path d="M420 240 L420 330" class="ln s-apl ln-d" style="stroke-width:2" marker-end="url(#a53-fl-apl)"/>
+  <path d="M110 240 C120 330 220 360 344 360" class="ln s-apl ln-d" style="stroke-width:2" marker-end="url(#a53-fl-apl)"/>
+  <path d="M720 240 C710 330 610 360 496 360" class="ln s-apl ln-d" style="stroke-width:2" marker-end="url(#a53-fl-apl)"/>
+  <text x="430" y="292" class="t t-s t-b">baja</text>
+  <text x="430" y="307" class="t t-s k-apl">Disconnect</text>
+  
+  <rect x="316" y="20" width="208" height="56" rx="28" class="c-tra"/>
+  <text x="420" y="43" text-anchor="middle" class="t t-b t-mono">en-prueba</text>
+  <text x="420" y="62" text-anchor="middle" class="t t-s">Accept · plan + Session-Timeout</text>
+  <rect x="16" y="182" width="184" height="56" rx="28" class="caja"/>
+  <text x="108" y="205" text-anchor="middle" class="t t-b t-mono">en-portal</text>
+  <text x="108" y="224" text-anchor="middle" class="t t-s">Accept · portal de activación</text>
+  <rect x="348" y="182" width="144" height="56" rx="28" class="c-enl"/>
+  <text x="420" y="205" text-anchor="middle" class="t t-b t-mono">activo</text>
+  <text x="420" y="224" text-anchor="middle" class="t t-s">Accept · PLAN-200/500</text>
+  <rect x="640" y="182" width="160" height="56" rx="28" class="d-sis"/>
+  <text x="720" y="205" text-anchor="middle" class="t t-b t-mono">suspendido</text>
+  <text x="720" y="224" text-anchor="middle" class="t t-s">Accept · portal de pago</text>
+  <rect x="344" y="334" width="152" height="56" rx="28" class="caja"/>
+  <rect x="338" y="328" width="164" height="68" rx="34" class="ln" style="stroke-width:1"/>
+  <text x="420" y="357" text-anchor="middle" class="t t-b t-mono">baja</text>
+  <text x="420" y="376" text-anchor="middle" class="t t-s">Access-Reject</text>
+  
+  <text x="820" y="56" text-anchor="end" class="t t-s t-m">la baja sale de cualquier estado,</text>
+  <text x="820" y="72" text-anchor="end" class="t t-s t-m">también de en-prueba</text>
+  <text x="460" y="420" text-anchor="middle" class="t t-s t-m">Lo que no tiene flecha no se puede hacer. En rosado, la orden que recibe el BNG si la sesión está abierta.</text>
+</svg></div><figcaption><b>La máquina de estados del servicio.</b> Cinco estados en círculos: <code>en-portal</code> a la izquierda, <code>en-prueba</code> arriba, <code>activo</code> en el centro, <code>suspendido</code> a la derecha y <code>baja</code> abajo, con borde doble porque no tiene salida. Las flechas llevan el nombre del evento: <code>activar</code>, <code>prueba</code>, <code>pago</code> o <code>activar</code> (de la prueba al servicio), <code>fin-prueba</code>, <code>mora</code>, <code>pago</code> y, desde cada estado, <code>baja</code>. Dentro de cada estado, en letra pequeña, la respuesta de RADIUS: Accept con el plan, Accept con un portal, o Reject. Sobre algunas flechas, la orden que va al BNG si la sesión está abierta: CoA o Disconnect.</figcaption></figure><div class="prose"><p>Dispara eventos y mira qué pasa con el estado y con la respuesta de RADIUS. Prueba los que no deberían hacer nada.</p></div><div class="lab" id="05-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>La máquina de estados del cliente</h3></div><p class="hint">Elige una casa de Las Acacias y dispara eventos: <code>activar</code>, <code>prueba</code>, <code>fin-prueba</code>, <code>mora</code>, <code>pago</code> y <code>baja</code>. Mira a qué estado pasa, qué contestaría RADIUS en el próximo Access-Request y qué orden recibiría el BNG si la sesión está abierta. Prueba también los que no cambian nada, como un pago a un cliente que ya está activo, y los que no tienen transición, como una prueba gratis a un cliente activo.</p><style>
+[id="05-lab-1"] .a5a-fig{overflow-x:auto}
+[id="05-lab-1"] svg{min-width:540px;width:100%;height:auto;display:block;background:var(--card);border-radius:8px;font-family:var(--f-display)}
+[id="05-lab-1"] svg .nodo rect{fill:var(--paper);stroke:var(--line);stroke-width:1.5}
+[id="05-lab-1"] svg .nodo text{fill:var(--ink);font:600 13px var(--f-mono);text-anchor:middle}
+[id="05-lab-1"] svg .nodo.act rect{fill:var(--accent-soft);stroke:var(--accent);stroke-width:3}
+[id="05-lab-1"] svg .nodo.act text{fill:var(--accent)}
+[id="05-lab-1"] svg .nodo.fin rect{stroke-dasharray:0}
+[id="05-lab-1"] svg .nodo.fin .doble{fill:none;stroke:var(--line);stroke-width:1}
+[id="05-lab-1"] svg .ar{fill:none;stroke:var(--muted);stroke-width:1.4}
+[id="05-lab-1"] svg .ar.on{stroke:var(--warm);stroke-width:3}
+[id="05-lab-1"] svg .et{fill:var(--muted);font-size:12px}
+[id="05-lab-1"] svg .et.on{fill:var(--warm);font-weight:700}
+[id="05-lab-1"] svg .nota{fill:var(--muted);font-size:12px}
+[id="05-lab-1"] .a5a-ev{display:flex;flex-wrap:wrap;gap:6px}
+[id="05-lab-1"] .a5a-log{font:400 .84rem var(--f-mono);color:var(--muted);margin:0;padding-left:2.2rem;max-height:9.5rem;overflow-y:auto}
+[id="05-lab-1"] .a5a-log li.no{color:var(--warm)}
+</style>
+<div class="opciones">
+  <label>Casa
+    <select id="a5a-casa">
+      <option value="elena">Elena Paredes · casa 14 · activo</option>
+      <option value="carmen">Carmen Díaz · casa 214 · activo</option>
+      <option value="c240">Casa 240 · instalada, sin activar</option>
+      <option value="marcos">Marcos Ibáñez · casa 37 · suspendido</option>
+    </select>
+  </label>
+  <label>¿Tiene una sesión abierta en el BNG?
+    <select id="a5a-ses">
+      <option value="si">Sí, está navegando en BNG-NORTE-1</option>
+      <option value="no">No, la ONT está apagada</option>
+    </select>
+  </label>
+</div>
+<div class="a5a-ev" role="group" aria-label="Eventos">
+  <button type="button" data-ev="activar">activar (primer pago)</button>
+  <button type="button" data-ev="prueba">prueba (gratis)</button>
+  <button type="button" data-ev="fin-prueba">fin-prueba</button>
+  <button type="button" data-ev="mora">mora</button>
+  <button type="button" data-ev="pago">pago</button>
+  <button type="button" data-ev="baja">baja</button>
+</div>
+<div class="a5a-fig"><svg id="a5a-svg" viewBox="0 0 640 320" role="img" aria-label="Máquina de estados del servicio: en-portal, en-prueba, activo, suspendido y baja, con las transiciones entre ellos y el estado actual resaltado">
+  <defs><marker id="a5a-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--muted)"/></marker>
+  <marker id="a5a-mon" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--warm)"/></marker></defs>
+  <path id="a5a-e-en-portal-activar" class="ar" d="M150 160 L256 160" marker-end="url(#a5a-m)"/><text id="a5a-t-en-portal-activar" class="et" x="203" y="152" text-anchor="middle">activar</text>
+  <path id="a5a-e-en-portal-prueba" class="ar" d="M120 138 L258 66" marker-end="url(#a5a-m)"/><text id="a5a-t-en-portal-prueba" class="et" x="196" y="118" text-anchor="middle">prueba</text>
+  <path id="a5a-e-en-prueba-fin-prueba" class="ar" d="M258 38 C160 14 80 60 82 134" marker-end="url(#a5a-m)"/><text id="a5a-t-en-prueba-fin-prueba" class="et" x="120" y="32" text-anchor="middle">fin-prueba</text>
+  <path id="a5a-e-en-prueba-pago" class="ar" d="M320 72 L320 134" marker-end="url(#a5a-m)"/><text id="a5a-t-en-prueba-pago" class="et" x="328" y="108">pago o activar</text>
+  <path id="a5a-e-activo-mora" class="ar" d="M380 151 L486 151" marker-end="url(#a5a-m)"/><text id="a5a-t-activo-mora" class="et" x="433" y="143" text-anchor="middle">mora</text>
+  <path id="a5a-e-suspendido-pago" class="ar" d="M490 170 L384 170" marker-end="url(#a5a-m)"/><text id="a5a-t-suspendido-pago" class="et" x="437" y="188" text-anchor="middle">pago</text>
+  <path id="a5a-e-activo-baja" class="ar" d="M320 182 L320 244" marker-end="url(#a5a-m)"/>
+  <path id="a5a-e-en-portal-baja" class="ar" d="M95 182 C110 250 180 270 256 270" marker-end="url(#a5a-m)"/>
+  <path id="a5a-e-suspendido-baja" class="ar" d="M545 182 C530 250 460 270 384 270" marker-end="url(#a5a-m)"/>
+  <text id="a5a-t-baja" class="et" x="326" y="220">baja</text>
+  <g class="nodo" id="a5a-n-en-prueba"><rect x="260" y="28" width="120" height="44" rx="22"/><text x="320" y="55">en-prueba</text></g>
+  <g class="nodo" id="a5a-n-en-portal"><rect x="20" y="138" width="130" height="44" rx="22"/><text x="85" y="165">en-portal</text></g>
+  <g class="nodo" id="a5a-n-activo"><rect x="260" y="138" width="120" height="44" rx="22"/><text x="320" y="165">activo</text></g>
+  <g class="nodo" id="a5a-n-suspendido"><rect x="490" y="138" width="130" height="44" rx="22"/><text x="555" y="165">suspendido</text></g>
+  <g class="nodo fin" id="a5a-n-baja"><rect x="260" y="248" width="120" height="44" rx="22"/><rect class="doble" x="255" y="243" width="130" height="54" rx="27"/><text x="320" y="275">baja</text></g>
+  <text class="nota" x="634" y="312" text-anchor="end">Desde en-prueba también se puede pasar a baja (flecha omitida).</text>
+</svg></div>
+<div class="readout texto" id="a5a-out" aria-live="polite"></div>
+<ol class="a5a-log" id="a5a-log" aria-label="Eventos recibidos"></ol>
+<p class="hint">X-Perfil-Servicio y X-Redireccion-Portal son los atributos de la marca X, la de BNG-NORTE-1 (capítulo 4). Las transiciones son las de <code>radius_servidor/estados.py</code>.</p></div><div class="prose"><h3>El prepago, en la misma máquina</h3><p>El estado <code>en-prueba</code> sirve también para el <b>prepago</b> (<i>prepaid</i>): el vencimiento no depende de que alguien mande una orden, porque RADIUS ya mandó en <code>Session-Timeout</code> el tiempo que queda. Para eso, la ficha guarda <b>la fecha de vencimiento</b>, no los segundos que faltan, que se calculan en cada Access-Request. El capítulo 8 vuelve sobre esto.</p></div></section>
+<section><h2>La IP fija y el prefijo IPv6 son del cliente, no del pool</h2><div class="prose"><p>Casi todas las casas de Las Acacias reciben una dirección compartida del pool <code>100.64.12.0/22</code>: Elena tiene hoy la <code>100.64.12.37</code>. Esa dirección <b>no se guarda en la ficha</b>: la elige el BNG al abrir la sesión, y quién tenía una dirección a una hora se busca en la contabilidad (capítulo <a href="09-contabilidad-y-registros.html">Contabilidad y registros</a>).</p><p>La <b>IP fija</b> es otra cosa: es un dato del contrato. La Farmacia Las Acacias, en la manzana 14, contrató la <code>198.51.100.30</code>, del bloque de fijas <code>198.51.100.0/25</code>, y esa dirección le pertenece mientras tenga el servicio. Entonces sí va en la ficha, y el servidor la manda en <code>Framed-IP-Address</code> en lugar del pool. El curso <a href="https://aaramirez.github.io/bng/07-asignacion-de-ip.html" target="_blank" rel="noopener">BNG</a> explica qué hace el BNG con ella; aquí interesan tres reglas que la base tiene que hacer cumplir:</p><ol class="steps"><li><span><b>Única.</b> Dos casas con la misma fija es una avería garantizada.</span></li><li><span><b>Fuera de los pools.</b> Dentro de <code>198.51.100.0/25</code> y fuera de cualquier pool dinámico; si cayera en <code>100.64.12.0/22</code>, tarde o temprano el BNG se la prestaría a otra casa.</span></li><li><span><b>Liberada con cuidado.</b> Después de una baja, queda en cuarentena un tiempo antes de darla a otro cliente.</span></li></ol><p>Con <b>IPv6</b> (<i>Internet Protocol version 6</i>, protocolo de Internet versión 6) pasa algo parecido. A cada casa se le delega un <b>prefijo</b> (<i>prefix</i>): Elena tiene el <code>2001:db8:1200:3100::/56</code>. Muchos operadores prefieren que cada casa conserve siempre el mismo, porque sus equipos arman las direcciones con él. Entonces el prefijo es un dato del cliente, va en la ficha y viaja en <code>Delegated-IPv6-Prefix</code>, con las mismas tres reglas.</p></div></section>
+<section><h2>La fuente de verdad está en el BSS</h2><div class="prose"><p>La tercera pregunta de Noelia, «si la base se corrompe, ¿de dónde la sacas?», es la más importante. La respuesta corta: <b>del BSS</b>. La base de suscriptores no es dueña de ningún dato: es una copia operativa, para que RADIUS conteste rápido aunque la facturación esté lenta o caída.</p><p>El capítulo <a href="02-el-recorrido-de-una-orden.html">El recorrido de una orden</a> reparte los datos entre sus dueños. Para la ficha del suscriptor queda así:</p><div class="tbl"><table><thead><tr><th>Dato</th><th>Dueño</th><th>Cómo llega a la base</th></tr></thead><tbody><tr><td>Cliente, plan contratado, fechas del contrato</td><td>BSS (curso <a href="https://aaramirez.github.io/bss/temario.html" target="_blank" rel="noopener">BSS</a>)</td><td>Orden de alta, cambio de plan o baja</td></tr><tr><td>Estado de la cuenta (al día, en mora)</td><td>BSS, cobranza</td><td>Evento de mora o de pago</td></tr><tr><td>Línea física, ONT, IP fija asignada</td><td><b>OSS</b> (<i>Operations Support Systems</i>, sistemas de soporte a la operación), el inventario (curso <a href="https://aaramirez.github.io/oss/temario.html" target="_blank" rel="noopener">OSS</a>)</td><td>Con la orden de alta o de cambio de equipo</td></tr><tr><td>Grupo de RADIUS, estado del servicio</td><td>La propia base, derivados de lo anterior</td><td>Los calcula el servicio de órdenes</td></tr></tbody></table></div><p>La última fila es sutil: el estado <code>suspendido</code> no lo inventa la base. Es la consecuencia de un evento del BSS («la cuenta 48211 entró en mora») pasado por la máquina de estados.</p><h3>Copiar, sincronizar y reconstruir</h3><p>Mantener una copia al día tiene tres momentos:</p><p><b>Copiar en cada orden.</b> Cada vez que el negocio decide algo, el servicio de órdenes (capítulo 8) escribe el cambio en la base y lo empuja a la sesión, en segundos.</p><p><b>Sincronizar periódicamente.</b> Las órdenes a veces se pierden: una cola caída, un error que nadie vio, un arreglo a mano en el BSS. Cada noche, un proceso compara la base con el BSS fila por fila y corrige las diferencias. Se llama <b>reconciliación</b> (<i>reconciliation</i>), y el capítulo 8 la usa también para comparar la base con las sesiones de los BNG.</p><p><b>Reconstruir desde cero.</b> Si la base se pierde, se vuelve a armar entera desde el BSS y el inventario. Conviene hacerlo seguido como prueba (en el proyecto, <code>python -m radius_servidor init --borrar</code>): si la base reconstruida difiere de la que estaba funcionando, alguien escribió a mano en la base, que es justo lo que el diseño quiere evitar.</p></div><figure class="fig fig-flujo" id="05-diagrama-4"><div class="lienzo"><svg viewBox="0 0 960 520" style="min-width:780px" role="img" aria-label="Tres formas de mantener la copia de la base de suscriptores. Orden normal: el BSS manda un cambio de plan de la cuenta 48211, el servicio de órdenes pide la línea al inventario y escribe la ficha. Reconciliación nocturna: el servicio pide la lista de cuentas al BSS y la de fichas a la base, las compara y corrige solo las diferencias. Reconstrucción: una base vacía se llena entera con lo que dicen el BSS y el inventario">
+  <defs>
+    <marker id="a54-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+  </defs>
+  <rect x="30" y="14" width="140" height="50" rx="10" class="d-sis"/><text x="100" y="36" text-anchor="middle" class="t t-b">BSS</text><text x="100" y="54" text-anchor="middle" class="t t-s">el dueño del contrato</text>
+  <rect x="220" y="14" width="140" height="50" rx="10" class="d-sis"/><text x="290" y="36" text-anchor="middle" class="t t-b">Inventario</text><text x="290" y="54" text-anchor="middle" class="t t-s">OSS: línea, ONT, IP</text>
+  <rect x="410" y="14" width="140" height="50" rx="10" class="c-apl"/><text x="480" y="36" text-anchor="middle" class="t t-b">Servicio</text><text x="480" y="54" text-anchor="middle" class="t t-s">de órdenes</text>
+  <rect x="600" y="14" width="140" height="50" rx="10" class="caja"/><text x="670" y="36" text-anchor="middle" class="t t-b">Base de</text><text x="670" y="54" text-anchor="middle" class="t t-s">suscriptores</text>
+  <line x1="100" y1="64" x2="100" y2="500" class="vida"/><line x1="290" y1="64" x2="290" y2="500" class="vida"/>
+  <line x1="480" y1="64" x2="480" y2="500" class="vida"/><line x1="670" y1="64" x2="670" y2="500" class="vida"/>
+
+  
+  <line x1="100" y1="104" x2="478" y2="104" class="ln s-apl" style="stroke-width:2" marker-end="url(#a54-fl)"/>
+  <text x="112" y="97" class="t t-s">① cambio de plan · cuenta 48211 · PLAN-500</text>
+  <line x1="480" y1="134" x2="292" y2="134" class="ln s-apl" style="stroke-width:1.6" marker-end="url(#a54-fl)"/>
+  <text x="470" y="127" text-anchor="end" class="t t-s">② ¿línea de la cuenta?</text>
+  <line x1="290" y1="158" x2="478" y2="158" class="ln s-apl ln-d" style="stroke-width:1.6" marker-end="url(#a54-fl)"/>
+  <text x="300" y="174" class="t t-s t-mono">0/5/3:1</text>
+  <line x1="480" y1="192" x2="668" y2="192" class="ln s-apl" style="stroke-width:2" marker-end="url(#a54-fl)"/>
+  <text x="490" y="185" class="t t-s">③ escribe la ficha</text>
+
+  <line x1="20" y1="214" x2="760" y2="214" class="ln ln-d"/>
+  
+  <line x1="480" y1="244" x2="102" y2="244" class="ln s-apl" style="stroke-width:1.6" marker-end="url(#a54-fl)"/>
+  <text x="470" y="237" text-anchor="end" class="t t-s">④ todas las cuentas activas</text>
+  <line x1="100" y1="266" x2="478" y2="266" class="ln s-apl ln-d" style="stroke-width:1.6" marker-end="url(#a54-fl)"/>
+  <line x1="480" y1="294" x2="668" y2="294" class="ln s-apl" style="stroke-width:1.6" marker-end="url(#a54-fl)"/>
+  <text x="490" y="287" class="t t-s">⑤ todas las fichas</text>
+  <line x1="670" y1="316" x2="482" y2="316" class="ln s-apl ln-d" style="stroke-width:1.6" marker-end="url(#a54-fl)"/>
+  <rect x="420" y="326" width="120" height="26" rx="6" class="c-apl"/><text x="480" y="344" text-anchor="middle" class="t t-s t-b">⑥ compara</text>
+  <line x1="480" y1="374" x2="668" y2="374" class="ln s-apl" style="stroke-width:2" marker-end="url(#a54-fl)"/>
+  <text x="490" y="367" class="t t-s">⑦ corrige solo lo distinto</text>
+
+  <line x1="20" y1="394" x2="760" y2="394" class="ln ln-d"/>
+  
+  <line x1="100" y1="424" x2="478" y2="424" class="ln s-apl" style="stroke-width:1.6" marker-end="url(#a54-fl)"/>
+  <text x="112" y="417" class="t t-s">⑧ todo el BSS…</text>
+  <line x1="290" y1="446" x2="478" y2="446" class="ln s-apl" style="stroke-width:1.6" marker-end="url(#a54-fl)"/>
+  <text x="300" y="440" class="t t-s">…y todo el inventario</text>
+  <line x1="480" y1="474" x2="668" y2="474" class="ln s-apl" style="stroke-width:2.4" marker-end="url(#a54-fl)"/>
+  <text x="490" y="467" class="t t-s">base nueva, desde cero</text>
+
+  
+  <g class="t t-xs t-b">
+    <path d="M790 88v116" class="ln s-apl" style="stroke-width:3"/><text x="802" y="128" class="k-apl">ORDEN</text><text x="802" y="144" class="t-m">en cada decisión</text><text x="802" y="160" class="t-m">del negocio · segundos</text>
+    <path d="M790 228v156" class="ln s-apl" style="stroke-width:3"/><text x="802" y="290" class="k-apl">RECONCILIACIÓN</text><text x="802" y="306" class="t-m">cada noche · minutos</text>
+    <path d="M790 408v84" class="ln s-apl" style="stroke-width:3"/><text x="802" y="440" class="k-apl">RECONSTRUCCIÓN</text><text x="802" y="456" class="t-m">como prueba, seguido</text><text x="802" y="472" class="t-m">del orden de una hora</text>
+  </g>
+  <text x="400" y="514" text-anchor="middle" class="t t-s t-m">Las líneas punteadas son respuestas. Ningún camino escribe en la base un dato que no venga del BSS o del inventario.</text>
+</svg></div><figcaption><b>Tres formas de mantener la copia.</b> El BSS, el inventario, el servicio de órdenes y la base; el tiempo corre hacia abajo. Arriba, una orden: ① cambio de plan de la cuenta 48211, ② el servicio pide la línea al inventario, ③ escribe la ficha. En el medio, la reconciliación: ④ y ⑤ las listas completas del BSS y de la base, ⑥ la comparación, ⑦ la corrección de lo distinto. Abajo, ⑧ la reconstrucción desde cero. A la derecha, cuánto tarda cada camino.</figcaption></figure><div class="prose"><h3>Cuando no coinciden, ¿quién corrige?</h3><p>La tentación es corregir siempre la base, porque el BSS es el dueño. Casi siempre es lo correcto: un plan distinto (el BSS dice <code>PLAN-500</code> por la orden <code>OS-80455</code> de Elena y la base sigue en <code>PLAN-200</code>), un alta que no llegó, una baja que no llegó y deja a una casa navegando sin pagar. Pero cuando <b>el BSS es incoherente</b> (dos cuentas activas en la misma línea, un plan que no existe en el catálogo, una IP fija que ya tiene otro cliente), no se copia nada: copiar un dato malo solo lo multiplica. Se abre un caso para que el dueño del dato lo corrija en su sistema.</p><p>Pruébalo con una noche de Las Acacias.</p></div><div class="lab" id="05-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Reconcilia</h3></div><p class="hint">Diez casas de Las Acacias, con lo que dice el BSS a la izquierda y lo que dice la base de RADIUS a la derecha. Aprieta «Comparar» para ver qué filas no coinciden y por qué. Después decide, fila por fila, si está bien, si se corrige la base de RADIUS o si hay que corregir el BSS, y mira qué habría vivido cada cliente con tu decisión.</p><style>
+[id="05-lab-2"] .a5b-tabla{overflow-x:auto}
+[id="05-lab-2"] table{min-width:640px;font-size:.84rem}
+[id="05-lab-2"] td,[id="05-lab-2"] th{padding:6px 8px}
+[id="05-lab-2"] td.m{font-family:var(--f-mono);font-size:.78rem}
+[id="05-lab-2"] tr.dif td.m{background:var(--warm-soft)}
+[id="05-lab-2"] tr.igual td.m{background:var(--good-soft)}
+[id="05-lab-2"] .a5b-tipo{font:600 .74rem var(--f-display);color:var(--muted);display:block;margin-top:2px}
+[id="05-lab-2"] tr.dif .a5b-tipo{color:var(--warm)}
+[id="05-lab-2"] select{font-size:.8rem;padding:4px;width:auto;min-width:9.5rem}
+[id="05-lab-2"] .a5b-res{font:500 .78rem var(--f-display);display:block;margin-top:4px}
+[id="05-lab-2"] .a5b-res.bien{color:var(--good)}
+[id="05-lab-2"] .a5b-res.mal{color:var(--warm)}
+</style>
+<div class="btns">
+  <button type="button" id="a5b-comparar" class="primary">Comparar</button>
+  <button type="button" id="a5b-ver">Ver resultado de mis decisiones</button>
+  <button type="button" id="a5b-reset">Empezar de nuevo</button>
+</div>
+<div class="a5b-tabla"><table aria-label="Lo que dice el BSS y lo que dice la base de RADIUS para diez casas">
+  <thead><tr><th>Casa</th><th>BSS (el dueño)</th><th>Base de RADIUS (la copia)</th><th>Tu decisión</th></tr></thead>
+  <tbody id="a5b-filas"></tbody>
+</table></div>
+<div class="readout texto" id="a5b-out" aria-live="polite"></div></div><div class="caso"><b>Un caso real</b><p>Un operador FTTH de la región tenía una pantalla para que soporte «arreglara» fichas de RADIUS directamente. Dos años después, al migrar de servidor, reconstruyeron la base desde la facturación y la nueva difería de la vieja en varios cientos de fichas: velocidades regaladas que nadie quitó, fijas sin contrato, bajas que seguían activas. Cada arreglo había sido razonable el día que se hizo. La corrección fue quitar la pantalla, mover cada caso legítimo a la facturación como un plan o una excepción con fecha, y dejar la reconstrucción como prueba mensual.</p></div></section>
+<section><h2>Un esquema en SQL y un modelo en Python con validación</h2><div class="prose"><p>Con las respuestas a las tres preguntas, el diseño cabe en cinco tablas de una base de datos relacional, que se consulta con <b>SQL</b> (<i>Structured Query Language</i>, lenguaje de consulta estructurado). Son las mismas que usa el proyecto del curso en <code>radius_servidor/base.py</code>:</p><ul><li><code>planes</code>: un grupo por plan, con su nombre de política, su nombre comercial y sus velocidades. Lo común, escrito una vez.</li><li><code>atributos_plan</code>: los atributos extra que comparten todos los clientes de un plan, como el pool o el intervalo de contabilidad.</li><li><code>suscriptores</code>: una ficha por cliente, con la llave (la línea en IPoE, el usuario y la clave en PPPoE), el plan, el estado y los datos propios que sí son del cliente (IP fija, prefijo IPv6, fin de la prueba).</li><li><code>atributos_cliente</code>: las excepciones de un cliente, pocas y a la vista.</li><li><code>auditoria</code>: cada evento recibido, con el sistema que lo mandó, el estado de antes y el de después. Es la memoria de la máquina de estados, y es lo que permite contestar «¿por qué este cliente está suspendido?».</li></ul><p>El servidor RADIUS solo lee las cuatro primeras. El servicio de órdenes escribe en todas. En producción sumarías una tabla más, la de las IP fijas en cuarentena; el proyecto no la tiene para no complicar el ejemplo.</p></div><figure class="fig fig-esquema" id="05-diagrama-5"><div class="lienzo"><svg viewBox="0 0 920 420" style="min-width:760px" role="img" aria-label="Las cinco tablas de la base de suscriptores del proyecto del curso: planes, con nombre, nombre comercial, velocidades y portal; atributos_plan; suscriptores, con cliente, acceso, línea, usuario y clave, serie de la ONT, plan, estado, IP fija, prefijo IPv6 y fin de la prueba; atributos_cliente, con las excepciones; y auditoria, con el sistema que mandó cada evento y el estado antes y después. Cada suscriptor apunta a un plan y cada excepción y cada evento a un suscriptor. El servidor RADIUS solo lee las cuatro primeras; el servicio de órdenes escribe en las cinco">
+  <defs>
+    <marker id="a55-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--muted)"/></marker>
+    <marker id="a55-fl-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+  </defs>
+  
+  <rect x="40" y="12" width="230" height="46" rx="10" class="c-red"/>
+  <text x="155" y="32" text-anchor="middle" class="t t-b">Servidor RADIUS</text><text x="155" y="49" text-anchor="middle" class="t t-s">solo lee</text>
+  <rect x="640" y="12" width="250" height="46" rx="10" class="c-apl"/>
+  <text x="765" y="32" text-anchor="middle" class="t t-b">Servicio de órdenes</text><text x="765" y="49" text-anchor="middle" class="t t-s">escribe en las cinco tablas</text>
+  <line x1="120" y1="60" x2="120" y2="98" class="ln ln-d" marker-end="url(#a55-fl)"/>
+  <line x1="270" y1="44" x2="370" y2="98" class="ln ln-d" marker-end="url(#a55-fl)"/>
+  <line x1="640" y1="44" x2="540" y2="98" class="ln s-apl" style="stroke-width:2" marker-end="url(#a55-fl-apl)"/>
+  <line x1="765" y1="60" x2="765" y2="98" class="ln s-apl" style="stroke-width:2" marker-end="url(#a55-fl-apl)"/>
+
+  
+  <rect x="20" y="102" width="220" height="146" rx="8" class="caja"/>
+  <rect x="20" y="102" width="220" height="28" rx="8" class="c-red"/>
+  <text x="34" y="121" class="t t-b t-mono">planes</text>
+  <text x="34" y="152" class="t t-s t-mono t-b">nombre  PK  PLAN-200</text>
+  <text x="34" y="172" class="t t-s t-mono">comercial   Hogar 200</text>
+  <text x="34" y="192" class="t t-s t-mono">bajada_kbps · subida_kbps</text>
+  <text x="34" y="212" class="t t-s t-mono">portal (solo SUSPENDIDO)</text>
+  <text x="34" y="236" class="t t-s t-m">lo común, una vez</text>
+
+  
+  <rect x="20" y="268" width="220" height="104" rx="8" class="caja"/>
+  <rect x="20" y="268" width="220" height="28" rx="8" class="c-red"/>
+  <text x="34" y="287" class="t t-b t-mono">atributos_plan</text>
+  <text x="34" y="318" class="t t-s t-mono">plan → planes</text>
+  <text x="34" y="338" class="t t-s t-mono">atributo · valor</text>
+  <text x="34" y="360" class="t t-s t-m">extra del grupo</text>
+
+  
+  <rect x="290" y="102" width="290" height="270" rx="8" class="caja"/>
+  <rect x="290" y="102" width="290" height="28" rx="8" class="c-red"/>
+  <text x="304" y="121" class="t t-b t-mono">suscriptores</text>
+  <text x="304" y="152" class="t t-s t-mono t-b">cliente  PK  48211</text>
+  <text x="304" y="172" class="t t-s t-mono">acceso      ipoe | pppoe</text>
+  <text x="304" y="192" class="t t-s t-mono">linea       UNIQUE (llave IPoE)</text>
+  <text x="304" y="212" class="t t-s t-mono">usuario     UNIQUE (llave PPPoE)</text>
+  <text x="304" y="232" class="t t-s t-mono">clave · ont_serie</text>
+  <text x="304" y="252" class="t t-s t-mono">plan        → planes</text>
+  <text x="304" y="272" class="t t-s t-mono">estado      (5 estados)</text>
+  <text x="304" y="292" class="t t-s t-mono">ip_fija · prefijo_v6</text>
+  <text x="304" y="312" class="t t-s t-mono">fin_prueba</text>
+  <text x="304" y="340" class="t t-s t-m">una ficha por cliente: identidad,</text>
+  <text x="304" y="356" class="t t-s t-m">plan y estado</text>
+
+  
+  <rect x="640" y="102" width="260" height="104" rx="8" class="caja"/>
+  <rect x="640" y="102" width="260" height="28" rx="8" class="c-red"/>
+  <text x="654" y="121" class="t t-b t-mono">atributos_cliente</text>
+  <text x="654" y="152" class="t t-s t-mono">cliente → suscriptores</text>
+  <text x="654" y="172" class="t t-s t-mono">atributo · valor</text>
+  <text x="654" y="194" class="t t-s t-m">las excepciones, pocas</text>
+
+  
+  <rect x="640" y="226" width="260" height="146" rx="8" class="caja"/>
+  <rect x="640" y="226" width="260" height="28" rx="8" class="c-apl"/>
+  <text x="654" y="245" class="t t-b t-mono">auditoria</text>
+  <text x="654" y="276" class="t t-s t-mono">cuando · sistema</text>
+  <text x="654" y="296" class="t t-s t-mono">cliente → suscriptores</text>
+  <text x="654" y="316" class="t t-s t-mono">accion · antes · despues</text>
+  <text x="654" y="340" class="t t-s t-m">la memoria de la máquina</text>
+  <text x="654" y="356" class="t t-s t-m">de estados</text>
+
+  
+  <line x1="290" y1="252" x2="244" y2="160" class="ln" marker-end="url(#a55-fl)"/>
+  <line x1="130" y1="268" x2="130" y2="252" class="ln" marker-end="url(#a55-fl)"/>
+  <line x1="640" y1="152" x2="584" y2="152" class="ln" marker-end="url(#a55-fl)"/>
+  <line x1="640" y1="296" x2="584" y2="166" class="ln" marker-end="url(#a55-fl)"/>
+  <text x="460" y="406" text-anchor="middle" class="t t-s t-m">Punteado: lectura. Rosado: escritura. Flechas finas: referencias entre tablas. RADIUS no lee la auditoría.</text>
+</svg></div><figcaption><b>Las cinco tablas y quién las usa.</b> Cinco recuadros con sus columnas principales. A la izquierda, <code>planes</code> (nombre, comercial, velocidades, portal) y debajo <code>atributos_plan</code>; en el centro, <code>suscriptores</code>, con la llave, el plan, el estado, la IP fija, el prefijo IPv6 y el fin de la prueba; a la derecha, <code>atributos_cliente</code> y <code>auditoria</code>, con el sistema que mandó el evento y el estado antes y después. Las flechas finas marcan las referencias: cada suscriptor apunta a un plan, y cada excepción y cada evento a un suscriptor. Arriba, dos actores: el servidor RADIUS, que solo lee, y el servicio de órdenes, que escribe en las cinco.</figcaption></figure><div class="prose"><p>Esta es una versión reducida del esquema del proyecto, en el dialecto de <b>SQLite</b>, la base de datos en un solo archivo que usa el curso:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">CREATE TABLE planes (</span>
+<span class="ln">  nombre       TEXT PRIMARY KEY,         -- PLAN-200: el nombre de la política en el BNG</span>
+<span class="ln">  comercial    TEXT NOT NULL,            -- «Hogar 200»</span>
+<span class="ln">  bajada_kbps  INTEGER NOT NULL CHECK (bajada_kbps &gt; 0),</span>
+<span class="ln">  subida_kbps  INTEGER NOT NULL CHECK (subida_kbps &gt; 0),</span>
+<span class="ln">  portal       TEXT                      -- solo SUSPENDIDO: adónde se redirige</span>
+<span class="ln">);</span>
+<span class="ln"></span>
+<span class="ln">CREATE TABLE suscriptores (</span>
+<span class="ln">  cliente     INTEGER PRIMARY KEY,       -- el número de cliente del BSS</span>
+<span class="ln">  acceso      TEXT NOT NULL CHECK (acceso IN ('ipoe', 'pppoe')),</span>
+<span class="ln">  linea       TEXT UNIQUE,               -- IPoE: OLT-NORTE-1 xpon 0/5/3:1</span>
+<span class="ln">  usuario     TEXT UNIQUE,               -- PPPoE: usuario@fibraejemplo</span>
+<span class="ln">  clave       TEXT,                      -- PPPoE (en claro, por CHAP)</span>
+<span class="ln">  ont_serie   TEXT,                      -- el Remote-ID esperado: dato de control</span>
+<span class="ln">  plan        TEXT NOT NULL REFERENCES planes(nombre),</span>
+<span class="ln">  estado      TEXT NOT NULL,             -- lo valida estados.py</span>
+<span class="ln">  ip_fija     TEXT,                      -- dato del cliente, no del pool</span>
+<span class="ln">  prefijo_v6  TEXT,                      -- el /56 delegado, también del cliente</span>
+<span class="ln">  fin_prueba  REAL,                      -- en-prueba: hasta cuándo</span>
+<span class="ln">  CHECK (linea IS NOT NULL OR usuario IS NOT NULL)</span>
+<span class="ln">);</span>
+<span class="ln"></span>
+<span class="ln">CREATE TABLE atributos_cliente (</span>
+<span class="ln">  cliente   INTEGER NOT NULL REFERENCES suscriptores(cliente),</span>
+<span class="ln">  atributo  TEXT NOT NULL,</span>
+<span class="ln">  valor     TEXT NOT NULL,</span>
+<span class="ln">  PRIMARY KEY (cliente, atributo)</span>
+<span class="ln">);</span>
+<span class="ln"></span>
+<span class="ln">CREATE TABLE auditoria (</span>
+<span class="ln">  id        INTEGER PRIMARY KEY AUTOINCREMENT,</span>
+<span class="ln">  cuando    REAL NOT NULL,</span>
+<span class="ln">  sistema   TEXT NOT NULL,               -- bss, portal-pagos, soporte, reconciliacion...</span>
+<span class="ln">  cliente   INTEGER,</span>
+<span class="ln">  accion    TEXT NOT NULL,               -- «evento pago», «evento mora»...</span>
+<span class="ln">  antes     TEXT,</span>
+<span class="ln">  despues   TEXT</span>
+<span class="ln">);</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 39 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><p>La base ya impide varios errores: dos fichas con la misma línea o el mismo usuario (<code>UNIQUE</code>), una ficha sin llave (<code>CHECK</code>), un plan que no existe (<code>REFERENCES</code>). Lo demás lo hace el código antes de escribir: que la IP fija caiga en <code>198.51.100.0/25</code> sin repetirse, que el estado sea uno de los cinco, que la transición esté permitida.</p><p>Del lado de Python, un <b>modelo</b> (<i>model</i>) es la clase que representa una ficha y se niega a existir si sus datos no tienen sentido. Se puede escribir con una biblioteca como Pydantic, que FastAPI ya trae, o con lo que viene en Python. En <code>radius_servidor/base.py</code> y <code>radius_servidor/estados.py</code>, el proyecto del curso separa las dos ideas: la ficha valida sus datos y la máquina de estados valida las transiciones.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Valida fichas antes de escribirlas</h3></div><p>Vas a correr un modelo de suscriptor con validación y su máquina de estados, escritos solo con lo que trae Python (3.11 o más nuevo), contra una base SQLite en memoria. No instalas nada ni te conectas a ninguna red. Copia este programa en un archivo <code>modelo.py</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import ipaddress, sqlite3</span>
+<span class="ln">from dataclasses import dataclass</span>
+<span class="ln"></span>
+<span class="ln">FIJAS = ipaddress.ip_network("198.51.100.0/25")</span>
+<span class="ln">POOLS = [ipaddress.ip_network("100.64.12.0/22")]</span>
+<span class="ln">PLANES = {"PLAN-200", "PLAN-500", "PLAN-1000"}</span>
+<span class="ln">TRANSICIONES = {</span>
+<span class="ln">    ("en-portal", "activar"): "activo", ("en-portal", "prueba"): "en-prueba",</span>
+<span class="ln">    ("en-prueba", "pago"): "activo", ("en-prueba", "activar"): "activo",</span>
+<span class="ln">    ("en-prueba", "fin-prueba"): "en-portal",</span>
+<span class="ln">    ("activo", "mora"): "suspendido", ("suspendido", "pago"): "activo",</span>
+<span class="ln">    ("activo", "pago"): "activo", ("suspendido", "mora"): "suspendido",</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">@dataclass</span>
+<span class="ln">class Suscriptor:</span>
+<span class="ln">    cuenta: str</span>
+<span class="ln">    linea: str</span>
+<span class="ln">    plan: str</span>
+<span class="ln">    estado: str = "en-portal"</span>
+<span class="ln">    ip_fija: str | None = None</span>
+<span class="ln"></span>
+<span class="ln">    def __post_init__(self):</span>
+<span class="ln">        if self.plan not in PLANES:</span>
+<span class="ln">            raise ValueError(f"{self.cuenta}: el plan {self.plan} no existe")</span>
+<span class="ln">        if not self.linea.startswith("OLT-"):</span>
+<span class="ln">            raise ValueError(f"{self.cuenta}: la línea {self.linea!r} no parece un Circuit-ID")</span>
+<span class="ln">        if self.ip_fija:</span>
+<span class="ln">            ip = ipaddress.ip_address(self.ip_fija)</span>
+<span class="ln">            if ip not in FIJAS or any(ip in p for p in POOLS):</span>
+<span class="ln">                raise ValueError(f"{self.cuenta}: {ip} no está en el bloque de fijas")</span>
+<span class="ln"></span>
+<span class="ln">    def aplicar(self, evento):</span>
+<span class="ln">        if evento == "baja" and self.estado != "baja":</span>
+<span class="ln">            nuevo = "baja"</span>
+<span class="ln">        else:</span>
+<span class="ln">            nuevo = TRANSICIONES.get((self.estado, evento))</span>
+<span class="ln">        if nuevo is None:</span>
+<span class="ln">            print(f"  {evento:&lt;10} en {self.estado:&lt;10} -&gt; RECHAZADO: no hay transición")</span>
+<span class="ln">        elif nuevo == self.estado:</span>
+<span class="ln">            print(f"  {evento:&lt;10} en {self.estado:&lt;10} -&gt; sin cambio")</span>
+<span class="ln">        else:</span>
+<span class="ln">            print(f"  {evento:&lt;10} en {self.estado:&lt;10} -&gt; {nuevo}")</span>
+<span class="ln">            self.estado = nuevo</span>
+<span class="ln"></span>
+<span class="ln">db = sqlite3.connect(":memory:")</span>
+<span class="ln">db.execute("CREATE TABLE suscriptores (cuenta TEXT PRIMARY KEY, linea TEXT UNIQUE, "</span>
+<span class="ln">           "plan TEXT, estado TEXT, ip_fija TEXT UNIQUE)")</span>
+<span class="ln"></span>
+<span class="ln">fichas = [</span>
+<span class="ln">    dict(cuenta="48211", linea="OLT-NORTE-1 xpon 0/5/3:1", plan="PLAN-200", estado="activo"),</span>
+<span class="ln">    dict(cuenta="48214", linea="OLT-NORTE-1 xpon 0/5/3:5", plan="PLAN-500", estado="activo"),</span>
+<span class="ln">    dict(cuenta="50007", linea="OLT-NORTE-1 xpon 0/5/3:9", plan="PLAN-750"),</span>
+<span class="ln">    dict(cuenta="50008", linea="OLT-NORTE-1 xpon 0/5/3:31", plan="PLAN-500", ip_fija="100.64.12.40"),</span>
+<span class="ln">    dict(cuenta="50009", linea="OLT-NORTE-1 xpon 0/5/3:1", plan="PLAN-200"),</span>
+<span class="ln">]</span>
+<span class="ln">for datos in fichas:</span>
+<span class="ln">    try:</span>
+<span class="ln">        s = Suscriptor(**datos)</span>
+<span class="ln">        db.execute("INSERT INTO suscriptores VALUES (?,?,?,?,?)",</span>
+<span class="ln">                   (s.cuenta, s.linea, s.plan, s.estado, s.ip_fija))</span>
+<span class="ln">        print("guardada  ", s.cuenta)</span>
+<span class="ln">    except (ValueError, sqlite3.IntegrityError) as e:</span>
+<span class="ln">        print("rechazada ", datos["cuenta"], "-&gt;", e)</span>
+<span class="ln"></span>
+<span class="ln">print("Eventos de la cuenta 48211:")</span>
+<span class="ln">elena = Suscriptor(cuenta="48211", linea="OLT-NORTE-1 xpon 0/5/3:1", plan="PLAN-200", estado="activo")</span>
+<span class="ln">for ev in ["pago", "mora", "mora", "pago", "prueba", "baja", "pago"]:</span>
+<span class="ln">    elena.aplicar(ev)</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 69 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><div class="cmd-l"><code>python modelo.py</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>python3 modelo.py</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Mira las cinco fichas: cuáles se guardan y cuáles se rechazan, y si el rechazo lo dio el modelo (<code>ValueError</code>) o la base (<code>IntegrityError</code>).</span></li><li><span>Mira los siete eventos de la cuenta 48211: cuáles cambian el estado, cuáles no hacen nada y cuáles se rechazan.</span></li><li><span>Cambia la IP fija de la cuenta 50008 a <code>198.51.100.31</code> y vuelve a correrlo.</span></li></ol><p><b>Qué observar:</b> la ficha con <code>PLAN-750</code> y la de una IP fija dentro del pool <code>100.64.12.0/22</code> las rechaza el modelo, antes de tocar la base; la que repite la línea de Elena la rechaza la base por la restricción <code>UNIQUE</code>. En los eventos, el primer pago y la segunda mora no cambian nada porque el estado ya era ese, la prueba gratis se rechaza porque desde <code>activo</code> no hay esa transición, y el pago después de la baja también: una baja no tiene salida. Con <code>198.51.100.31</code>, la cuenta 50008 se guarda.</p></div><div class="prose"><h3>El mismo modelo en el proyecto del curso</h3><p>El proyecto <code>politicas-bng-ejemplo</code> (se descarga de <a href="https://aaramirez.github.io/automatizacion-del-bng/politicas-bng-ejemplo.zip" target="_blank" rel="noopener">politicas-bng-ejemplo.zip</a> y su <code>README.md</code> explica cómo instalarlo) lleva estas ideas a un servidor que contesta de verdad. La base, con las 512 casas de Las Acacias, la crea el propio servidor.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Cambia un estado y pregúntale al servidor</h3></div><p>Vas a crear la base de Las Acacias, levantar el servidor RADIUS del proyecto en tu computadora, cambiar el estado de un cliente y preguntarle al servidor antes y después, con el <code>radclient</code> en Python que trae el proyecto. Necesitas el proyecto con sus dependencias instaladas como dice su <code>README.md</code> y dos terminales en su carpeta, con el entorno activado. Todo corre en <code>127.0.0.1</code>. En la primera terminal:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m radius_servidor init</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor --auth 1812 --acct 1813</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En la segunda:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m radius_servidor cliente 48211</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient auth --linea "OLT-NORTE-1 xpon 0/5/3:1" --secreto secreto-norte-1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor cliente 48037</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient auth --linea "OLT-NORTE-1 xpon 0/5/0:27" --secreto secreto-norte-1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor estado --cliente 48037 --evento pago</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient auth --linea "OLT-NORTE-1 xpon 0/5/0:27" --secreto secreto-norte-1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor estado --cliente 48037 --evento prueba</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient auth --linea "OLT-NORTE-1 xpon 0/5/3:63" --secreto secreto-norte-1</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Lee la ficha de Elena (cliente 48211): la línea es su llave, y la ficha dice qué respondería RADIUS. Después mira el Access-Accept que recibe.</span></li><li><span>Haz lo mismo con Marcos Ibáñez (cliente 48037, casa 37, línea <code>0/5/0:27</code>), que está suspendido.</span></li><li><span>Registra su pago con <code>estado --evento pago</code> y repite su pedido.</span></li><li><span>Prueba un evento que no tiene transición desde <code>activo</code> (<code>prueba</code>) y, al final, una línea que no tiene ficha (<code>0/5/3:63</code>).</span></li><li><span>La solución de la sección del capítulo 5 del <code>README.md</code> del proyecto está en <code>soluciones/cap05/</code>.</span></li></ol><p><b>Qué observar:</b> Elena recibe un Access-Accept con <code>X-Perfil-Servicio = "PLAN-200"</code> (el atributo de la marca X de <code>BNG-NORTE-1</code>) y sin dirección exacta: la sacará el BNG del pool. Marcos, suspendido, también recibe un Accept, con <code>SUSPENDIDO</code> y el portal de pago; después del pago, con <code>PLAN-500</code>. El evento <code>prueba</code> desde <code>activo</code> se rechaza y la ficha no cambia. La línea sin ficha recibe un Access-Reject. Una sesión ya abierta no se entera del cambio de estado hasta su próximo pedido o un CoA (capítulo 7).</p></div><div class="ml"><b>En la práctica</b><p>Cuando soporte pregunta «¿por qué este cliente está suspendido?», la ficha sola no alcanza: dice el estado, pero no cómo se llegó. La tabla de auditoría sí: «mora recibida del BSS el 28 a las 00:05: de activo a suspendido; pago recibido del portal el 28 a las 10:12: de suspendido a activo; otro pago del banco a las 10:40: sin cambio, ya estaba activo». Un servidor que guarda cada evento, aplicado o no, convierte una discusión de media hora en una consulta de un minuto. Y si la consulta muestra un estado al que se llegó sin evento, alguien escribió a mano en la base: ese es el primer hallazgo.</p></div><div class="prose"><p>La idea que queda de este capítulo: <b>el estado del servicio es una máquina con transiciones explícitas; cada estado tiene una sola respuesta de RADIUS.</b></p></div><div class="quiz"><h3>Pruébate</h3><details><summary>En IPoE, ¿qué es la llave de la ficha y por qué un cambio de titular en la misma casa es una baja y un alta?</summary><p>La llave es la línea (el Circuit-ID que agrega la OLT). Como la línea no cambia cuando cambia la familia, la ficha es del puerto y no de la persona: el contrato viejo termina y empieza uno nuevo en la misma línea.</p></details><details><summary>¿Qué gana la base al guardar el plan como grupo y no en cada ficha?</summary><p>Que lo común se escribe una vez: cambiar el pool, la política o el intervalo de un plan se hace en el grupo y lo heredan todas las casas en su siguiente sesión, sin tocar cientos de filas.</p></details><details><summary>Un cliente con IP fija entra en mora. ¿Qué recibe en su próximo Access-Accept?</summary><p>Su dirección fija, porque es un dato de la ficha, y la política <code>SUSPENDIDO</code>, porque el estado tiene la última palabra sobre la política.</p></details><details><summary>¿Por qué un cliente suspendido recibe un Access-Accept y uno dado de baja un Access-Reject?</summary><p>Al suspendido hay que dejarlo entrar al portal para que pague; sin sesión no podría. A la baja no hay nada que ofrecerle: el contrato terminó.</p></details><details><summary>Llega un evento de pago para un cliente que ya está activo. ¿Qué hace la máquina de estados?</summary><p>Nada: no hay transición desde <code>activo</code> con ese evento y el estado ya es el que produciría el pago. Registra el evento como no aplicado, y por eso repetir un pago es inofensivo.</p></details><details><summary>La reconciliación encuentra dos cuentas activas en el BSS para la misma línea. ¿Se corrige la base de RADIUS?</summary><p>No. El dato del BSS es incoherente y copiarlo no sirve: se abre un caso para que el dueño del dato lo corrija en el BSS, y recién entonces la base se pone al día.</p></details></div><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es una función de resumen con sal (<i>salted hash</i>) como bcrypt o Argon2, y por qué no sirve para las claves que se validan con CHAP?<small>Pista: busca «CHAP clave en claro hash bcrypt».</small></li><li>¿Qué es la tercera forma normal de una base de datos relacional y qué problema evita?<small>Pista: busca «normalización de bases de datos 3FN».</small></li><li>¿Qué es el patrón «captura de cambios de datos» (<i>change data capture</i>) y cómo se usa para mantener una copia al día de otra base?<small>Pista: busca «change data capture Debezium».</small></li><li>¿Qué hace la extensión de PostgreSQL para direcciones de red (los tipos <code>inet</code> y <code>cidr</code>) y qué ventajas tiene sobre guardar las direcciones como texto?<small>Pista: busca «PostgreSQL network address types».</small></li><li>¿Qué es un prefijo IPv6 /56 y cuántas redes /64 caben en él?<small>Pista: busca «IPv6 prefix delegation /56 /64».</small></li></ol></div><div class="vids"><span>Para saber más</span><a class="vid" href="https://aaramirez.github.io/automatizacion-del-bng/politicas-bng-ejemplo.zip" target="_blank" rel="noopener">Proyecto de ejemplo del curso: politicas-bng-ejemplo.zip <small>código</small></a><a class="vid" href="https://aaramirez.github.io/bng/05-radius.html" target="_blank" rel="noopener">RADIUS a fondo, capítulo 5 del curso BNG <small>lectura</small></a><a class="vid" href="https://www.rfc-editor.org/rfc/rfc4679" target="_blank" rel="noopener">RFC 4679: atributos de identificación de línea del DSL Forum (inglés) <small>norma</small></a><a class="vid" href="https://www.sqlite.org/lang_createtable.html" target="_blank" rel="noopener">Restricciones CHECK, UNIQUE y FOREIGN KEY en SQLite (inglés) <small>referencia</small></a><a class="vid" href="https://docs.python.org/3/library/ipaddress.html" target="_blank" rel="noopener">Módulo ipaddress de Python (inglés) <small>referencia</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const raiz=document.getElementById('05-lab-1');
+  const CASAS={
+    elena:{nom:'Elena Paredes, casa 14',linea:'OLT-NORTE-1 xpon 0/5/3:1',plan:'PLAN-200',estado:'activo'},
+    carmen:{nom:'Carmen Díaz, casa 214',linea:'OLT-NORTE-1 xpon 0/5/3:5',plan:'PLAN-500',estado:'activo'},
+    c240:{nom:'la casa 240',linea:'OLT-NORTE-1 xpon 0/5/3:9',plan:'PLAN-500',estado:'en-portal'},
+    marcos:{nom:'Marcos Ibáñez, casa 37',linea:'(la línea de la casa 37)',plan:'PLAN-500',estado:'suspendido'}
+  };
+  // Las mismas transiciones que radius_servidor/estados.py del proyecto del curso.
+  const T={'en-portal|activar':'activo','en-portal|prueba':'en-prueba','en-prueba|pago':'activo','en-prueba|activar':'activo','en-prueba|fin-prueba':'en-portal','activo|mora':'suspendido','suspendido|pago':'activo','activo|pago':'activo','suspendido|mora':'suspendido'};
+  let c, estado, log=[];
+  function respuesta(e,plan){
+    const pol=a=>'X-Perfil-Servicio = "'+a+'"';
+    if(e==='baja')return ['<span class="warn">Access-Reject</span>','Sin atributos: el BNG no abre la sesión.'];
+    if(e==='activo')return ['<span class="ok">Access-Accept</span>',pol(plan)+' · Framed-Pool = "ACACIAS-CGN" · Acct-Interim-Interval = 900'];
+    if(e==='en-prueba')return ['<span class="ok">Access-Accept</span>',pol(plan)+' · Framed-Pool = "ACACIAS-CGN" · Session-Timeout = 604800 (los siete días de la prueba, menos lo que ya pasó)'];
+    if(e==='en-portal')return ['<span class="ok">Access-Accept</span>',pol('SUSPENDIDO')+' · X-Redireccion-Portal = "http://activar.fibraejemplo.example/"'];
+    return ['<span class="ok">Access-Accept</span>',pol('SUSPENDIDO')+' · X-Redireccion-Portal = "http://pagos.fibraejemplo.example/portal"'];
+  }
+  function orden(antes,despues,ev){
+    if($('#a5a-ses').value==='no')return 'Ninguna: no hay sesión abierta. El próximo Access-Request ya recibe la respuesta nueva.';
+    if(despues==='baja')return 'Disconnect-Request a BNG-NORTE-1: la sesión se cierra y la casa ya no vuelve a entrar.';
+    if(ev==='fin-prueba')return 'Ninguna: la sesión se cierra sola al cumplirse su Session-Timeout, y el Access-Request siguiente recibe el portal de activación.';
+    const pol=(despues==='activo'||despues==='en-prueba')?c.plan:'SUSPENDIDO';
+    return 'CoA-Request a BNG-NORTE-1 con la política "'+pol+'"'+(despues==='en-prueba'?' y el Session-Timeout de la prueba':'')+': la sesión cambia sin cortarse.';
+  }
+  function dibujar(trans){
+    raiz.querySelectorAll('.nodo').forEach(n=>n.classList.toggle('act',n.id==='a5a-n-'+estado));
+    raiz.querySelectorAll('.ar').forEach(a=>{const on=a.id===trans;a.classList.toggle('on',on);a.setAttribute('marker-end',on?'url(#a5a-mon)':'url(#a5a-m)');});
+    raiz.querySelectorAll('.et').forEach(t=>t.classList.toggle('on',!!trans&&(t.id==='a5a-t-'+trans.replace('a5a-e-','')||(/-baja$/.test(trans)&&t.id==='a5a-t-baja'))));
+    $('#a5a-log').innerHTML=log.slice(-8).map(l=>'<li class="'+(l.ok?'':'no')+'">'+l.t+'</li>').join('');
+  }
+  function informe(msg,clase){
+    const r=respuesta(estado,c.plan);
+    $('#a5a-out').innerHTML='<span class="'+(clase||'big')+'">'+msg+'</span>'+
+      '<span>Estado de '+c.nom+': <b>'+estado+'</b>. Línea: '+c.linea+'.</span>'+
+      '<span>Próximo Access-Request: '+r[0]+' · '+r[1]+'</span>';
+  }
+  function reset(){
+    c=CASAS[$('#a5a-casa').value];estado=c.estado;log=[];
+    dibujar(null);informe('Elige un evento.');
+  }
+  raiz.querySelectorAll('[data-ev]').forEach(b=>b.addEventListener('click',()=>{
+    const ev=b.dataset.ev, antes=estado;
+    let nuevo=(ev==='baja'&&estado!=='baja')?'baja':T[estado+'|'+ev];
+    if(!nuevo){
+      log.push({ok:false,t:ev+' en '+antes+' → rechazado'});
+      dibujar(null);
+      informe(antes==='baja'?'«'+ev+'» llega a una baja y se rechaza: una baja no tiene salida. Para volver hace falta un alta nueva.':
+        'No hay transición para «'+ev+'» desde '+antes+'. El estado no cambia y el evento queda en la auditoría para revisión.','warn');
+      return;
+    }
+    if(nuevo===antes){
+      log.push({ok:true,t:ev+' en '+antes+' → sin cambio'});
+      dibujar(null);
+      informe('«'+ev+'» no cambia nada: la transición existe, de '+antes+' a '+antes+'. Se registra y no se manda ninguna orden. Repetirlo es inofensivo.');
+      return;
+    }
+    estado=nuevo;
+    log.push({ok:true,t:ev+' en '+antes+' → '+nuevo});
+    const arista=ev==='baja'?antes+'-baja':(antes==='en-prueba'&&(ev==='pago'||ev==='activar')?'en-prueba-pago':antes+'-'+ev);
+    dibujar('a5a-e-'+arista);
+    informe(antes+' → '+nuevo+' por «'+ev+'». Orden al BNG: '+orden(antes,nuevo,ev));
+  }));
+  $('#a5a-casa').addEventListener('change',reset);
+  $('#a5a-ses').addEventListener('change',()=>informe('Cambiaste la sesión: el próximo evento lo tendrá en cuenta.'));
+  reset();
+})();
+</script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const raiz=document.getElementById('05-lab-2');
+  const F=[
+    {casa:'Elena Paredes · casa 14<br>0/5/3:1',bss:'PLAN-500 · activo<br>(orden OS-80455)',rad:'PLAN-200 · activo',dif:'Plan distinto',ok:'rad',
+     bien:'Correcto: el BSS es coherente y la orden de cambio de plan no llegó. Se corrige la ficha y se manda un CoA con PLAN-500.',
+     mal:'Elena paga 500 Mbps y navega a 200. Lo descubre con una prueba de velocidad y llama a reclamar.'},
+    {casa:'Carmen Díaz · casa 214<br>0/5/3:5',bss:'PLAN-500 · activo',rad:'PLAN-500 · activo',dif:'',ok:'bien',
+     bien:'Correcto: coincide, no hay nada que hacer.',mal:'Coincidía: tocarla solo agrega riesgo.'},
+    {casa:'Marcos Ibáñez · casa 37',bss:'PLAN-500 · activo<br>(pagó ayer)',rad:'PLAN-500 · suspendido',dif:'Estado distinto',ok:'rad',
+     bien:'Correcto: la reconexión no llegó. Se pasa la ficha a activo y un CoA lo saca del portal.',
+     mal:'Marcos pagó y sigue en el portal de pago. Es el reclamo más caro: el cliente tiene razón y ya está molesto.'},
+    {casa:'Ana Torres · casa 52',bss:'PLAN-500 · activo',rad:'PLAN-500 · activo',dif:'',ok:'bien',
+     bien:'Correcto: coincide.',mal:'Coincidía: tocarla solo agrega riesgo.'},
+    {casa:'Casa 240<br>0/5/3:9',bss:'PLAN-500 · activo<br>(alta OS-95001)',rad:'— no existe —',dif:'Solo en el BSS',ok:'rad',
+     bien:'Correcto: un alta que no llegó. Se crea la ficha con la línea que da el inventario.',
+     mal:'La casa está instalada y pagando, pero RADIUS la rechaza: no tiene ficha. Para el cliente, «no funciona desde el día uno».'},
+    {casa:'Casa 196',bss:'línea 0/5/3:29<br>(ONT reemplazada)',rad:'línea 0/5/3:24',dif:'Identidad distinta',ok:'rad',
+     bien:'Correcto: la línea es dato del inventario y cambió con la ONT nueva. Se corrige la llave de la ficha.',
+     mal:'Los pedidos llegan por 0/5/3:29 y la ficha espera 0/5/3:24: la casa recibe un Access-Reject en cada intento.'},
+    {casa:'Línea 0/5/3:12',bss:'baja hace dos meses',rad:'PLAN-200 · activo',dif:'Solo en RADIUS (baja en el BSS)',ok:'rad',
+     bien:'Correcto: una baja que no llegó. Se pasa la ficha a baja y un Disconnect cierra la sesión.',
+     mal:'Alguien navega gratis en esa línea desde hace dos meses. Lo descubre finanzas, mucho después.'},
+    {casa:'Farmacia Las Acacias<br>manzana 14',bss:'PLAN-500 · activo<br>IP fija 198.51.100.30',rad:'PLAN-500 · activo<br>IP fija 198.51.100.38',dif:'IP fija distinta',ok:'rad',
+     bien:'Correcto: un error al copiar la dirección. Se corrige la ficha; como cambia la dirección, hace falta un Disconnect para que la sesión nueva tome la buena.',
+     mal:'La farmacia recibe una dirección que no es la suya: sus cámaras y su terminal de cobro, configurados para la .30, dejan de funcionar.'},
+    {casa:'Casa 231<br>0/5/3:6',bss:'dos cuentas activas en la misma línea',rad:'una ficha · PLAN-200 · activo',dif:'El BSS es incoherente',ok:'bss',
+     bien:'Correcto: no se copia un dato malo. Se abre un caso para que el BSS dé de baja la cuenta de la familia anterior, que se mudó.',
+     mal:'Si se copia, la base no sabe cuál de las dos fichas aplicar. Si se ignora, a la familia anterior se le sigue facturando una casa donde ya no vive.'},
+    {casa:'Línea 0/5/3:18',bss:'PLAN-300 · activo<br>(promoción antigua)',rad:'PLAN-200 · activo',dif:'Plan que no existe',ok:'bss',
+     bien:'Correcto: PLAN-300 no está en el catálogo ni en los BNG. Copiarlo dejaría la sesión con el perfil por defecto del equipo. Se corrige el plan en el BSS.',
+     mal:'Si se copia PLAN-300 a la base, el BNG no tiene esa política y aplica su perfil por defecto, de pocos megabits.'}
+  ];
+  const OPC={'':'— elige —',bien:'Está bien',rad:'Corregir RADIUS',bss:'Corregir el BSS'};
+  let comparado=false;
+  function pintar(){
+    $('#a5b-filas').innerHTML=F.map((f,i)=>'<tr id="a5b-f'+i+'" class="'+(comparado?(f.dif?'dif':'igual'):'')+'">'+
+      '<td>'+f.casa+'</td><td class="m">'+f.bss+'</td><td class="m">'+f.rad+(comparado?'<span class="a5b-tipo">'+(f.dif||'Coincide')+'</span>':'')+'</td>'+
+      '<td><select aria-label="Decisión para la fila '+(i+1)+'" data-i="'+i+'">'+Object.keys(OPC).map(k=>'<option value="'+k+'">'+OPC[k]+'</option>').join('')+'</select><span class="a5b-res" id="a5b-r'+i+'"></span></td></tr>').join('');
+  }
+  function comparar(){
+    comparado=true;
+    const sel=[...raiz.querySelectorAll('select')].map(s=>s.value);
+    pintar();raiz.querySelectorAll('select').forEach((s,i)=>s.value=sel[i]);
+    const n=F.filter(f=>f.dif).length;
+    $('#a5b-out').innerHTML='<span class="big">'+n+' de 10 filas no coinciden.</span><span>Ahora decide fila por fila. Recuerda: el BSS es el dueño, pero un dato incoherente del BSS no se copia.</span>';
+  }
+  function ver(){
+    if(!comparado)comparar();
+    let bien=0,faltan=0;const malos=[];
+    raiz.querySelectorAll('select').forEach((s,i)=>{
+      const f=F[i],r=$('#a5b-r'+i);
+      if(!s.value){faltan++;r.textContent='';r.className='a5b-res';return;}
+      const ok=s.value===f.ok;if(ok)bien++;else malos.push(i);
+      r.textContent=ok?f.bien:f.mal+' (Lo indicado: '+OPC[f.ok]+'.)';
+      r.className='a5b-res '+(ok?'bien':'mal');
+    });
+    const coa=F.filter((f,i)=>f.ok==='rad'&&raiz.querySelectorAll('select')[i].value==='rad').length;
+    $('#a5b-out').innerHTML='<span class="'+(bien===10?'ok':'big')+'">'+bien+' de 10 decisiones correctas'+(faltan?' · faltan '+faltan:'')+'.</span>'+
+      '<span>Correcciones en la base de RADIUS que decidiste bien: '+coa+'. Cada una que cambia una sesión abierta necesita su CoA o su Disconnect: la base corregida no basta.</span>'+
+      (malos.length?'<span class="warn">Revisa '+(malos.length>1?'las filas ':'la fila ')+malos.map(i=>i+1).join(', ')+': ahí un cliente habría vivido el problema.</span>':'');
+  }
+  $('#a5b-comparar').addEventListener('click',comparar);
+  $('#a5b-ver').addEventListener('click',ver);
+  $('#a5b-reset').addEventListener('click',()=>{comparado=false;pintar();$('#a5b-out').innerHTML='<span>Aprieta «Comparar» para ver qué filas no coinciden.</span>';});
+  pintar();$('#a5b-out').innerHTML='<span>Aprieta «Comparar» para ver qué filas no coinciden.</span>';
+})();
+</script>
+</body>
+</html>

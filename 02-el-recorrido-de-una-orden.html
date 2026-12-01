@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>El recorrido de una orden · Automatizar el BNG: RADIUS, políticas y configuración como código · Automatizar el BNG: RADIUS, políticas y configuración como código</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Cómo se construye el software que gestiona los BNG de un operador: el servidor RADIUS y su base de suscriptores, los atributos de cada fabricante, el servicio que convierte las órdenes del negocio en RADIUS y CoA, la contabilidad, la configuración del BNG como código con plantillas, NETCONF y gNMI, y la escala, la seguridad, las pruebas y la operación de todo eso.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="el-recorrido-de-una-orden">
+<header class="topbar"><a class="brand" href="index.html"><b>Automatizar</b> el BNG</a><span class="eyebrow">Curso visual e interactivo · Telco</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 02 DE 16</span><h1>El recorrido de una orden: del BSS a la sesión del cliente</h1><p class="lede">Una factura vence a medianoche y, unos segundos después, la sesión de una casa de Las Acacias solo deja entrar al portal de pago. Entre esos dos hechos hay seis piezas de software y tres caminos distintos. Este capítulo dibuja el mapa completo: quién es dueño de cada dato, por dónde viaja cada orden y qué pasa cuando una pieza se cae.</p></header>
+<section><div class="prose"><p>Día 3 del mes, 00:05. En el sistema de facturación de Fibra Ejemplo vence el plazo de gracia de la factura de Marcos Ibáñez, de la casa 37 de Las Acacias. Un proceso nocturno marca su cuenta, la 48037, como «en mora». Marcos está viendo una serie en su televisor. A las 00:05:04, la serie se detiene, y si abre el navegador ve una página con su deuda y un botón de pago.</p><p>A las 10:12 de esa misma mañana, Marcos llama al centro de atención y paga por teléfono con su tarjeta. Lucía, la agente que lo atiende, le dice que el servicio vuelve «en unos segundos». Y vuelve: a las 10:12:09 la serie sigue donde quedó.</p><p>Nadie tocó el BNG. Nadie reinició la ONT. Ramiro, que mira los registros del servicio de órdenes esa mañana, puede seguir cada paso: qué sistema decidió, cuál escribió, cuál le avisó a la red y cuál confirmó. Este capítulo recorre ese camino y los otros dos que tiene el sistema, y deja dibujado el mapa que el resto del curso construye pieza por pieza.</p></div><div class="analogia"><b>Imagínalo así</b><p>Vuelve al hotel del capítulo anterior. La <b>administración</b> decide quién es huésped y si pagó; tiene los contratos y las facturas. La <b>gerencia de turno</b> recibe las decisiones de la administración («el de la 37 no pagó») y se encarga de que se cumplan. El <b>libro de la recepción</b> dice, habitación por habitación, qué llave le corresponde a cada huésped. El <b>recepcionista</b> programa las llaves mirando ese libro, sin llamar a la administración cada vez. Las <b>puertas</b> obedecen a la llave. Y en otra oficina, los <b>arquitectos</b> guardan los planos del edificio, que cambian una vez al año. Si la administración cierra a la noche, el recepcionista sigue programando llaves con el libro; si el libro se pierde, se puede rehacer con los contratos.</p></div></section>
+<section><h2>Las piezas</h2><div class="prose"><p>En el sistema de Fibra Ejemplo hay seis piezas, y cada una hace un solo trabajo:</p><div class="tbl"><table><thead><tr><th>Pieza</th><th>En el hotel</th><th>Qué hace</th><th>En el curso</th></tr></thead><tbody><tr><td><b>BSS</b> (<i>Business Support Systems</i>, sistemas de soporte al negocio)</td><td>La administración</td><td>Vende, factura y cobra: decide que Marcos está en mora o que Elena compró 500 Mbps</td><td>Curso <a href="https://aaramirez.github.io/bss/temario.html" target="_blank" rel="noopener">BSS</a></td></tr><tr><td><b>Servicio de órdenes</b> (<i>order service</i>)</td><td>La gerencia de turno</td><td>Recibe «cortar», «reconectar» o «cambiar de plan», actualiza la base y avisa a la sesión</td><td>Capítulo <a href="08-el-servicio-de-ordenes.html">El servicio de órdenes</a></td></tr><tr><td><b>Base de suscriptores</b> (<i>subscriber database</i>)</td><td>El libro de la recepción</td><td>Guarda, línea por línea, quién es cada cliente, qué plan tiene y en qué estado está su servicio</td><td>Capítulo <a href="05-el-modelo-del-suscriptor.html">El modelo del suscriptor</a></td></tr><tr><td><b>Servidor RADIUS</b></td><td>El recepcionista</td><td>Contesta a cada BNG qué le toca a cada sesión, leyendo solo la base</td><td>Capítulos <a href="03-radius-en-bytes.html">3</a> a <a href="06-freeradius-por-dentro.html">6</a></td></tr><tr><td><b>BNG</b></td><td>Las puertas</td><td>Abre las sesiones, pregunta a RADIUS, aplica el perfil y acepta órdenes en caliente</td><td>Curso <a href="https://aaramirez.github.io/bng/temario.html" target="_blank" rel="noopener">BNG</a></td></tr><tr><td><b>Repositorio de configuración</b> (<i>configuration repository</i>)</td><td>Los planos</td><td>Guarda la configuración de cada BNG como datos y plantillas, con su historia</td><td>Capítulos <a href="10-plantillas-y-fuente-de-verdad.html">10</a> a <a href="12-desplegar-sin-cortar.html">12</a></td></tr></tbody></table></div><p>Las cuatro del medio son las que construye este curso, y dos de ellas tienen dueño con nombre en Fibra Ejemplo: Ramiro lleva el servicio de órdenes y el servidor RADIUS; Noelia, el repositorio de configuración. El BSS es de otro equipo, que le habla al servicio de órdenes a través de una <b>API</b> (<i>Application Programming Interface</i>, interfaz de programación de aplicaciones): un contrato de mensajes fijos entre dos programas.</p></div><figure class="fig fig-arquitectura" id="02-diagrama-1"><div class="lienzo"><svg viewBox="0 0 980 470" style="min-width:760px" role="img" aria-label="Las seis piezas y sus dueños, en cuatro franjas. Negocio: el BSS, dueño del estado de la cuenta y del plan, y el OSS, dueño de la línea, la ONT y la casa. Servicio de órdenes: recibe las órdenes del BSS, no es dueño de ningún dato del cliente y guarda cada orden. AAA: la base de suscriptores, copia operativa que se puede reconstruir, y los servidores radius-1 y radius-2, que solo leen la base. Red: BNG-NORTE-1 y BNG-NORTE-2, dueños de las sesiones vivas, que preguntan a RADIUS y reciben los CoA del servicio. Abajo, el repositorio de configuración de Noelia, dueño de la configuración de cada BNG, que llega a los equipos por NETCONF en días.">
+  <defs>
+    <marker id="a21-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" class="fl-muted"/></marker>
+    <marker id="a21-fl-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+    <marker id="a21-fl-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-red)"/></marker>
+  </defs>
+  
+  <rect x="14" y="70" width="200" height="270" rx="12" class="d-sis"/>
+  <text x="26" y="92" class="t t-xs t-b k-sis">NEGOCIO</text>
+  <rect x="230" y="70" width="190" height="270" rx="12" class="caja"/>
+  <text x="242" y="92" class="t t-xs t-b">ÓRDENES</text>
+  <rect x="436" y="70" width="240" height="270" rx="12" class="caja"/>
+  <text x="448" y="92" class="t t-xs t-b">AAA</text>
+  <rect x="692" y="70" width="274" height="270" rx="12" class="d-oper"/>
+  <text x="704" y="92" class="t t-xs t-b k-oper">RED</text>
+
+  
+  <rect x="28" y="106" width="172" height="74" rx="9" class="caja"/>
+  <text x="40" y="128" class="t t-b">BSS</text>
+  <text x="40" y="148" class="t t-s k-sis">dueño: estado de la cuenta</text>
+  <text x="40" y="164" class="t t-s k-sis">y plan comprado</text>
+  <rect x="28" y="236" width="172" height="74" rx="9" class="caja"/>
+  <text x="40" y="258" class="t t-b">OSS</text>
+  <text x="40" y="278" class="t t-s k-sis">dueño: línea, ONT</text>
+  <text x="40" y="294" class="t t-s k-sis">y casa</text>
+
+  
+  <rect x="244" y="150" width="162" height="104" rx="9" class="c-apl"/>
+  <text x="256" y="174" class="t t-b">Servicio de</text>
+  <text x="256" y="192" class="t t-b">órdenes</text>
+  <text x="256" y="214" class="t t-s">no es dueño de datos</text>
+  <text x="256" y="230" class="t t-s">del cliente: guarda</text>
+  <text x="256" y="246" class="t t-s">cada orden</text>
+
+  
+  <rect x="450" y="106" width="212" height="74" rx="9" class="c-apl"/>
+  <text x="462" y="128" class="t t-b">Base de suscriptores</text>
+  <text x="462" y="148" class="t t-s">copia operativa:</text>
+  <text x="462" y="164" class="t t-s">se puede reconstruir</text>
+  <rect x="450" y="236" width="212" height="74" rx="9" class="caja"/>
+  <text x="462" y="258" class="t t-b t-mono">radius-1 · radius-2</text>
+  <text x="462" y="278" class="t t-s t-m">solo leen la base;</text>
+  <text x="462" y="294" class="t t-s t-m">no le preguntan al BSS</text>
+
+  
+  <rect x="706" y="106" width="246" height="74" rx="9" class="caja"/>
+  <text x="718" y="128" class="t t-b t-mono">BNG-NORTE-1</text>
+  <text x="718" y="148" class="t t-s k-oper">dueño: las sesiones vivas</text>
+  <text x="718" y="164" class="t t-s t-m">principal</text>
+  <rect x="706" y="236" width="246" height="74" rx="9" class="caja"/>
+  <text x="718" y="258" class="t t-b t-mono">BNG-NORTE-2</text>
+  <text x="718" y="278" class="t t-s k-oper">copia en espejo</text>
+  <text x="718" y="294" class="t t-s t-m">respaldo</text>
+  <path d="M930 182v52" class="ln" style="stroke-width:2"/>
+
+  
+  <path d="M200 140H222V178H241" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a21-fl-apl)"/>
+  <text x="206" y="132" class="t t-s k-apl">órdenes</text>
+  <path d="M200 272H222V228H241" class="ln" style="stroke-width:2" marker-end="url(#a21-fl)"/>
+  <text x="206" y="290" class="t t-s t-m">líneas</text>
+  <path d="M406 176H428V143H447" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a21-fl-apl)"/>
+  <text x="412" y="196" class="t t-s k-apl">escribe</text>
+  <line x1="556" y1="234" x2="556" y2="183" class="ln" style="stroke-width:2" marker-end="url(#a21-fl)"/>
+  <text x="564" y="212" class="t t-s t-m">lee</text>
+  <line x1="704" y1="273" x2="665" y2="273" class="ln s-apl" style="stroke-width:2" marker-end="url(#a21-fl-apl)"/>
+  <path d="M704 172L665 248" class="ln s-apl" style="stroke-width:2" marker-end="url(#a21-fl-apl)"/>
+  <text x="608" y="330" class="t t-s k-apl">1812 · 1813</text>
+  <path d="M325 150V44H829V103" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a21-fl-apl)"/>
+  <text x="540" y="38" class="t t-s k-apl">CoA · UDP 3799 · segundos</text>
+
+  
+  <rect x="244" y="370" width="418" height="66" rx="9" class="c-red"/>
+  <text x="258" y="394" class="t t-b">Repositorio de configuración</text>
+  <text x="258" y="414" class="t t-s">dueño: la configuración de cada BNG · Noelia</text>
+  <path d="M662 403H829V313" class="ln s-red ln-d" style="stroke-width:2.2" marker-end="url(#a21-fl-red)"/>
+  <text x="680" y="396" class="t t-s k-red">NETCONF · días</text>
+
+  <text x="490" y="462" text-anchor="middle" class="t t-s t-m">Flechas de color: órdenes y preguntas. Flechas grises: copias de datos que se pueden reconstruir.</text>
+</svg></div><figcaption><b>Las seis piezas y sus dueños.</b> Cuatro franjas de izquierda a derecha: negocio (BSS y OSS), servicio de órdenes, AAA (base de suscriptores, <code>radius-1</code> y <code>radius-2</code>) y red (<code>BNG-NORTE-1</code> y <code>BNG-NORTE-2</code>). Abajo, aparte, el repositorio de configuración de Noelia, con una flecha lenta hacia los dos BNG. Cada pieza lleva una etiqueta con el dato del que es dueña: el estado de la cuenta y el plan comercial en el BSS, la línea de cada casa en el OSS, la copia operativa en la base, las sesiones vivas en el BNG y la configuración en el repositorio. Las flechas de color son órdenes; las grises, copias de datos que se pueden reconstruir.</figcaption></figure></section>
+<section><h2>Quién es dueño de qué dato</h2><div class="prose"><p>La pregunta que ordena toda la arquitectura no es «qué hace cada pieza» sino <b>quién manda sobre cada dato</b>. Cuando dos sistemas dicen cosas distintas sobre un cliente, alguien tiene que tener la razón, y conviene decidirlo antes de que pase.</p><div class="tbl"><table><thead><tr><th>Dato</th><th>Dueño</th><th>Quién guarda una copia y para qué</th></tr></thead><tbody><tr><td>Si la cuenta está al día o en mora</td><td>BSS</td><td>La base de suscriptores, como estado del servicio (<code>activo</code>, <code>suspendido</code>)</td></tr><tr><td>Qué plan compró el cliente</td><td>BSS (el catálogo y el contrato)</td><td>La base, como nombre de política (<code>PLAN-200</code>, <code>PLAN-500</code>)</td></tr><tr><td>Qué línea, qué ONT y qué casa</td><td><b>OSS</b> (<i>Operations Support Systems</i>, sistemas de soporte a la operación), el inventario</td><td>La base, como identidad de red: <code>OLT-NORTE-1 xpon 0/5/0:27</code> es Marcos</td></tr><tr><td>Qué sesión está abierta, en qué BNG y con qué dirección</td><td>El BNG</td><td>La tabla de sesiones vivas, armada con la contabilidad (capítulo <a href="09-contabilidad-y-registros.html">9</a>)</td></tr><tr><td>Cómo está configurado cada BNG</td><td>El repositorio de configuración</td><td>El propio BNG, que corre una copia; si alguien la cambia a mano, hay <b>deriva</b> (<i>drift</i>)</td></tr></tbody></table></div><p>La tercera columna es la importante. <b>La base de suscriptores no es dueña de casi nada</b>: es una copia operativa, armada con datos del BSS y del OSS y puesta en la forma exacta que RADIUS necesita para contestar rápido. Eso tiene tres consecuencias que vas a ver en todo el curso.</p><p><b>RADIUS nunca le pregunta al BSS.</b> Si cada Access-Request tuviera que consultar al sistema de facturación, una lentitud de facturación dejaría sin Internet a quien se conecta en ese momento, y la noche en que vuelve la luz el BSS recibiría cientos de consultas por segundo que no está hecho para aguantar. El curso <a href="https://aaramirez.github.io/bng/05-radius.html" target="_blank" rel="noopener">BNG</a> lo explica desde el lado de la red; aquí es una regla de diseño.</p><p><b>La copia se puede reconstruir.</b> Si la base se corrompe, se arma de nuevo desde el BSS y el OSS. Si no se puede, la base se convirtió, sin que nadie lo decidiera, en dueña de algo, y ese algo se pierde con ella.</p><p><b>Cuando la copia y el dueño no coinciden, gana el dueño.</b> Si el BSS dice que Marcos pagó y la base dice <code>suspendido</code>, la base está mal. Encontrar esas diferencias todas las noches es la <b>reconciliación</b> (<i>reconciliation</i>), que el capítulo <a href="05-el-modelo-del-suscriptor.html">El modelo del suscriptor</a> construye.</p></div></section>
+<section><h2>El camino de ida: el BNG pregunta y RADIUS responde</h2><div class="prose"><p>El primer camino lo empieza la red. Cada vez que una casa abre una sesión, el BNG pregunta y RADIUS responde. Es el camino más frecuente y el más sensible al tiempo, porque mientras dura, la casa espera.</p></div><figure class="fig fig-flujo" id="02-diagrama-2"><div class="lienzo"><svg viewBox="0 0 1060 520" style="min-width:760px" role="img" aria-label="El camino de ida: la casa 37 pide dirección y la OLT agrega su línea; BNG-NORTE-1 manda a radius-1 un Access-Request con la línea OLT-NORTE-1 xpon 0/5/0:27; radius-1 busca la línea en la base de suscriptores y encuentra a Marcos con PLAN-500 en estado suspendido; responde Access-Accept con X-Perfil-Servicio SUSPENDIDO y la dirección del portal; el BNG abre la sesión y la casa solo llega al portal. Todo en milisegundos. En gris, la alternativa: si radius-1 no contesta, el BNG repite y después pregunta a radius-2, que lee la misma base, y tarda segundos.">
+  <defs>
+    <marker id="a22-fl-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+    <marker id="a22-fl-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-red)"/></marker>
+  </defs>
+  <rect x="10" y="16" width="140" height="50" rx="10" class="d-casa"/><text x="22" y="38" class="t t-b">Casa 37</text><text x="22" y="56" class="t t-s">ONT, vía la OLT</text>
+  <rect x="200" y="16" width="140" height="50" rx="10" class="caja"/><text x="212" y="38" class="t t-b t-mono">BNG-NORTE-1</text><text x="212" y="56" class="t t-s t-m">pregunta</text>
+  <rect x="390" y="16" width="140" height="50" rx="10" class="c-apl"/><text x="402" y="38" class="t t-b t-mono">radius-1</text><text x="402" y="56" class="t t-s">decide</text>
+  <rect x="580" y="16" width="140" height="50" rx="10" class="caja"/><text x="592" y="38" class="t t-b t-mono">radius-2</text><text x="592" y="56" class="t t-s t-m">respaldo</text>
+  <rect x="770" y="16" width="140" height="50" rx="10" class="caja"/><text x="782" y="38" class="t t-b">Base de</text><text x="782" y="56" class="t t-b">suscriptores</text>
+  <line x1="80" y1="66" x2="80" y2="480" class="vida"/>
+  <line x1="270" y1="66" x2="270" y2="480" class="vida"/>
+  <line x1="460" y1="66" x2="460" y2="480" class="vida"/>
+  <line x1="650" y1="66" x2="650" y2="480" class="vida"/>
+  <line x1="840" y1="66" x2="840" y2="480" class="vida"/>
+
+  <line x1="80" y1="118" x2="268" y2="120" class="ln s-red" style="stroke-width:2.2" marker-end="url(#a22-fl-red)"/>
+  <text x="88" y="96" class="t t-s">① DHCP Discover</text><text x="88" y="111" class="t t-s t-mono t-m">+ línea 0/5/0:27</text>
+
+  <line x1="270" y1="168" x2="458" y2="170" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a22-fl-apl)"/>
+  <text x="278" y="146" class="t t-s">② Access-Request</text><text x="278" y="161" class="t t-s t-mono t-m">OLT-NORTE-1 xpon 0/5/0:27</text>
+
+  <line x1="460" y1="214" x2="838" y2="216" class="ln s-apl" style="stroke-width:2" marker-end="url(#a22-fl-apl)"/>
+  <text x="470" y="206" class="t t-s">③ busca la línea</text>
+  <line x1="840" y1="252" x2="462" y2="254" class="ln s-apl ln-d" style="stroke-width:2" marker-end="url(#a22-fl-apl)"/>
+  <text x="600" y="244" class="t t-s t-mono">Marcos · PLAN-500 · suspendido</text>
+
+  <line x1="460" y1="306" x2="272" y2="308" class="ln s-apl" style="stroke-width:2.4" marker-end="url(#a22-fl-apl)"/>
+  <text x="280" y="284" class="t t-s">④ Access-Accept</text><text x="280" y="299" class="t t-s t-mono t-m">SUSPENDIDO + portal</text>
+
+  <line x1="270" y1="354" x2="82" y2="356" class="ln s-red" style="stroke-width:2.2" marker-end="url(#a22-fl-red)"/>
+  <text x="90" y="332" class="t t-s">⑤ DHCP Offer</text><text x="90" y="347" class="t t-s t-m">sesión: solo el portal</text>
+
+  <g class="apagado">
+    <line x1="270" y1="406" x2="440" y2="406" class="ln s-apl ln-d" style="stroke-width:2"/>
+    <text x="446" y="410" class="t t-b">✕</text>
+    <text x="278" y="398" class="t t-s">sin respuesta: repite</text>
+    <line x1="270" y1="446" x2="648" y2="448" class="ln s-apl" style="stroke-width:2" marker-end="url(#a22-fl-apl)"/>
+    <text x="480" y="440" class="t t-s">Access-Request a radius-2</text>
+    <line x1="650" y1="470" x2="838" y2="472" class="ln s-apl" style="stroke-width:2" marker-end="url(#a22-fl-apl)"/>
+    <text x="660" y="464" class="t t-s">la misma base</text>
+  </g>
+
+  <g class="t t-xs t-b">
+    <path d="M940 96v264" class="ln s-apl" style="stroke-width:3"/>
+    <text x="950" y="210" class="k-apl">MILISEGUNDOS</text>
+    <text x="950" y="226" class="t-m">la casa espera</text>
+    <text x="950" y="240" class="t-m">mientras dura</text>
+    <path d="M940 388v90" class="ln" style="stroke-width:3"/>
+    <text x="950" y="420" class="t-m">SEGUNDOS</text>
+    <text x="950" y="436" class="t-m">si radius-1</text>
+    <text x="950" y="450" class="t-m">no contesta</text>
+  </g>
+  <text x="470" y="508" text-anchor="middle" class="t t-s t-m">Ni el BSS ni el servicio de órdenes aparecen: el camino de ida solo lee la base.</text>
+</svg></div><figcaption><b>El camino de ida: una sesión que abre.</b> Cinco participantes: la casa 37, <code>BNG-NORTE-1</code>, <code>radius-1</code>, <code>radius-2</code> y la base de suscriptores; el tiempo corre hacia abajo. ① La casa pide dirección y la OLT agrega la línea. ② El BNG manda un Access-Request a <code>radius-1</code>. ③ <code>radius-1</code> busca la línea en la base y encuentra a Marcos en estado <code>suspendido</code>. ④ Contesta Access-Accept con el perfil <code>SUSPENDIDO</code> y la dirección del portal. ⑤ El BNG abre la sesión y la casa solo llega al portal. En gris, el camino alternativo: si <code>radius-1</code> no contesta, el BNG repite y después pregunta a <code>radius-2</code>, que lee la misma base. A la derecha, el tiempo de cada tramo: milisegundos con los dos servidores bien, segundos si hay que esperar al segundo.</figcaption></figure><div class="prose"><p>Fíjate en lo que <b>no</b> aparece en el diagrama: ni el BSS ni el servicio de órdenes. El camino de ida solo lee la base. Por eso, aunque el BSS esté en mantenimiento toda la noche, las casas siguen conectándose con el estado que tenían a la última actualización.</p><p>Hay otro detalle: el camino de ida <b>aplica el estado de la base aunque nadie haya mandado una orden a la sesión</b>. Si el servicio de órdenes escribe <code>suspendido</code> en la fila de Marcos pero el aviso a su sesión falla, la próxima vez que su ONT se reinicie, el camino de ida le dará el perfil correcto. Por eso, como se verá en la sección siguiente, el orden de los pasos siempre es «primero la base, después la sesión».</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Recorre el camino de ida con el proyecto de ejemplo</h3></div><p>Vas a instalar el proyecto del curso, crear la base con las casas de Las Acacias, levantar el servidor RADIUS y preguntarle por la casa de Marcos como lo haría <code>BNG-NORTE-1</code>. Después cambias su estado en la base, como si hubiera pagado, y vuelves a preguntar. Todo corre en tu computadora, en <code>127.0.0.1</code>. Necesitas Python 3.11 o más nuevo y el proyecto descomprimido (práctica del capítulo 1).</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>cd politicas-bng-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>py -3 -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.venv\Scripts\Activate.ps1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pip install -r requirements.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor init</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor --auth 1812 --acct 1813</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>cd politicas-bng-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 -m venv .venv</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pip install -r requirements.txt</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor init</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor --auth 1812 --acct 1813</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Si PowerShell no deja activar el entorno, corre una vez <code>Set-ExecutionPolicy -Scope CurrentUser RemoteSigned</code>. El servidor queda corriendo en esa terminal. Abre otra, entra a la carpeta, activa el mismo entorno (<code>.venv\Scripts\Activate.ps1</code> en Windows, <code>source .venv/bin/activate</code> en macOS y Linux) y corre:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m radius_servidor cliente 48037</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient auth --linea "OLT-NORTE-1 xpon 0/5/0:27"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor estado --cliente 48037 --evento pago</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient auth --linea "OLT-NORTE-1 xpon 0/5/0:27"</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>La primera línea muestra la ficha de Marcos en la base: su línea, su plan, su estado y lo que RADIUS respondería.</span></li><li><span>La segunda manda el Access-Request que mandaría el BNG. Mira la respuesta y, en la primera terminal, la línea que escribió el servidor.</span></li><li><span>La tercera cambia su estado en la base, como lo haría el servicio de órdenes al recibir el pago.</span></li><li><span>La cuarta repite la pregunta.</span></li></ol><p><b>Qué observar:</b> la primera respuesta es un Access-Accept, no un Reject, con el perfil <code>SUSPENDIDO</code> en el atributo <code>X-Perfil-Servicio</code> y la dirección del portal; la segunda, un Access-Accept con <code>PLAN-500</code>. El servidor no consultó a ningún BSS: solo leyó la fila. Fíjate también en el aviso del paso 3: cambiar la base no cambia una sesión abierta; para eso hace falta el camino de vuelta. Deja el servidor corriendo para el capítulo 3, o detenlo con Ctrl+C.</p></div></section>
+<section><h2>El camino de vuelta: el negocio ordena y el servicio empuja un CoA</h2><div class="prose"><p>El segundo camino lo empieza el negocio, y va en sentido contrario. Es el de las 00:05 de Marcos:</p><ol class="steps"><li><span><b>El BSS decide.</b> El proceso de cobranza marca la cuenta 48037 en mora y le manda al servicio de órdenes una orden: «cortar la cuenta 48037», con un número de orden y una <b>clave de idempotencia</b> (<i>idempotency key</i>), un identificador único que permite reconocer la misma orden si llega dos veces.</span></li><li><span><b>El servicio de órdenes la guarda</b> antes de hacer nada, y le contesta al BSS «recibida». Desde ese momento la orden no se pierde aunque se caiga algo.</span></li><li><span><b>Escribe la base</b>: la fila de Marcos pasa a <code>suspendido</code>.</span></li><li><span><b>Busca la sesión</b>: en la tabla de sesiones vivas encuentra que Marcos está conectado a <code>BNG-NORTE-1</code>, con su identificador de sesión.</span></li><li><span><b>Manda el CoA</b> al puerto 3799 de <code>BNG-NORTE-1</code>: «a esta sesión, perfil <code>SUSPENDIDO</code> y portal de pago».</span></li><li><span><b>El BNG contesta CoA-ACK</b>: «hecho». La sesión de Marcos cambió sin cortarse.</span></li><li><span><b>El servicio marca la orden cumplida</b> y le avisa al BSS.</span></li></ol><p>A las 10:12, el pago de Marcos recorre el mismo camino con la orden contraria, «reconectar», y el CoA devuelve el perfil <code>PLAN-500</code>. Entre que Lucía registra el pago y la sesión vuelve a <code>PLAN-500</code> pasan nueve segundos: casi todo es el tiempo que tarda el pago en llegar al BSS.</p></div><figure class="fig fig-flujo" id="02-diagrama-3"><div class="lienzo"><svg viewBox="0 0 1060 510" style="min-width:760px" role="img" aria-label="El camino de vuelta, el corte de Marcos: el BSS manda cortar la cuenta 48037 con su clave de idempotencia; el servicio de órdenes la guarda y contesta recibida enseguida; escribe suspendido en la base de suscriptores; lee en la tabla de sesiones vivas que la sesión está en BNG-NORTE-1; manda un CoA-Request con X-Perfil-Servicio SUSPENDIDO; el BNG cambia la sesión de la casa 37 sin cortarla y contesta CoA-ACK; el servicio marca la orden cumplida y avisa al BSS. El BSS espera milisegundos; la orden completa tarda segundos.">
+  <defs>
+    <marker id="a23-fl-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+    <marker id="a23-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" class="fl-muted"/></marker>
+  </defs>
+  <rect x="20" y="16" width="140" height="50" rx="10" class="d-sis"/><text x="32" y="38" class="t t-b">BSS</text><text x="32" y="56" class="t t-s">cobranza</text>
+  <rect x="220" y="16" width="140" height="50" rx="10" class="c-apl"/><text x="232" y="38" class="t t-b">Servicio de</text><text x="232" y="56" class="t t-b">órdenes</text>
+  <rect x="420" y="16" width="140" height="50" rx="10" class="caja"/><text x="432" y="38" class="t t-b">Base de</text><text x="432" y="56" class="t t-b">suscriptores</text>
+  <rect x="620" y="16" width="140" height="50" rx="10" class="caja"/><text x="632" y="38" class="t t-b t-mono">BNG-NORTE-1</text><text x="632" y="56" class="t t-s t-m">puerto 3799</text>
+  <rect x="810" y="16" width="140" height="50" rx="10" class="d-casa"/><text x="822" y="38" class="t t-b">Casa 37</text><text x="822" y="56" class="t t-s">Marcos</text>
+  <line x1="90" y1="66" x2="90" y2="470" class="vida"/>
+  <line x1="290" y1="66" x2="290" y2="470" class="vida"/>
+  <line x1="490" y1="66" x2="490" y2="470" class="vida"/>
+  <line x1="690" y1="66" x2="690" y2="470" class="vida"/>
+  <line x1="880" y1="66" x2="880" y2="470" class="vida"/>
+
+  <line x1="90" y1="120" x2="288" y2="122" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a23-fl-apl)"/>
+  <text x="98" y="98" class="t t-s">① cortar la cuenta 48037</text><text x="98" y="113" class="t t-s t-mono t-m">+ clave de idempotencia</text>
+  <line x1="290" y1="160" x2="92" y2="162" class="ln s-apl ln-d" style="stroke-width:2" marker-end="url(#a23-fl-apl)"/>
+  <text x="110" y="153" class="t t-s">② «recibida» (la guardó)</text>
+
+  <line x1="290" y1="210" x2="488" y2="212" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a23-fl-apl)"/>
+  <text x="298" y="202" class="t t-s">③ estado = <tspan class="t-mono">suspendido</tspan></text>
+  <line x1="290" y1="252" x2="488" y2="254" class="ln" style="stroke-width:2" marker-end="url(#a23-fl)"/>
+  <text x="298" y="244" class="t t-s">④ ¿dónde está su sesión?</text>
+  <line x1="490" y1="282" x2="292" y2="284" class="ln ln-d" style="stroke-width:2" marker-end="url(#a23-fl)"/>
+  <text x="312" y="276" class="t t-s t-m">en <tspan class="t-mono">BNG-NORTE-1</tspan>, con su id</text>
+
+  <line x1="290" y1="336" x2="688" y2="338" class="ln s-apl" style="stroke-width:2.4" marker-end="url(#a23-fl-apl)"/>
+  <text x="298" y="314" class="t t-s">⑤ CoA-Request</text><text x="298" y="329" class="t t-s t-mono t-m">X-Perfil-Servicio = SUSPENDIDO + portal</text>
+  <rect x="700" y="350" width="236" height="30" rx="6" class="c-red"/>
+  <text x="710" y="370" class="t t-s">cambia el perfil sin cortar la sesión</text>
+  <line x1="690" y1="404" x2="292" y2="406" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a23-fl-apl)"/>
+  <text x="420" y="398" class="t t-s">⑥ CoA-ACK: «hecho»</text>
+  <line x1="290" y1="446" x2="92" y2="448" class="ln s-apl ln-d" style="stroke-width:2" marker-end="url(#a23-fl-apl)"/>
+  <text x="104" y="439" class="t t-s">⑦ orden cumplida (evento)</text>
+
+  <g class="t t-xs t-b">
+    <path d="M966 104v64" class="ln s-apl" style="stroke-width:3"/>
+    <text x="976" y="126" class="k-apl">EL BSS</text><text x="976" y="140" class="t-m">espera</text><text x="976" y="154" class="t-m">milisegundos</text>
+    <path d="M966 190v266" class="ln" style="stroke-width:3"/>
+    <text x="976" y="300" class="t-m">LA ORDEN</text><text x="976" y="314" class="t-m">completa:</text><text x="976" y="328" class="t-m">segundos</text>
+  </g>
+  <text x="480" y="496" text-anchor="middle" class="t t-s t-m">Primero la base, después la sesión: si la sesión se cae en el medio, la nueva ya sale suspendida.</text>
+</svg></div><figcaption><b>El camino de vuelta: el corte de Marcos.</b> Cinco participantes: BSS, servicio de órdenes, base de suscriptores, <code>BNG-NORTE-1</code> y la casa 37; el tiempo corre hacia abajo. ① El BSS manda «cortar la cuenta 48037» con su clave de idempotencia. ② El servicio la guarda y contesta «recibida» enseguida. ③ Escribe <code>suspendido</code> en la base. ④ Lee en la tabla de sesiones vivas dónde está la sesión. ⑤ Manda un CoA-Request con <code>X-Perfil-Servicio = SUSPENDIDO</code>. ⑥ El BNG cambia la sesión sin cortarla y contesta CoA-ACK. ⑦ El servicio marca la orden cumplida y avisa al BSS. A la derecha, dos tiempos: lo que espera el BSS (milisegundos, hasta el paso ②) y lo que tarda la orden completa (segundos).</figcaption></figure><div class="prose"><p>Dos decisiones de este camino se repiten en todo el curso.</p><p><b>Primero la base, después la sesión.</b> Si el servicio mandara el CoA antes de escribir la base y la sesión de Marcos se cayera justo en el medio, el Access-Accept de la sesión nueva saldría de la fila vieja y Marcos volvería a navegar sin haber pagado. Escribiendo primero la base, cualquier sesión que abra después ya recibe el estado nuevo.</p><p><b>Un CoA no está hecho hasta que llega el ACK.</b> El BNG puede contestar que no (un <b>NAK</b>, <i>negative acknowledgement</i>, rechazo) o no contestar nada. El servicio de órdenes guarda cada respuesta y reintenta lo que se puede reintentar. El capítulo <a href="07-coa-desde-el-codigo.html">CoA y Disconnect desde el código</a> trata cada caso.</p><p>El cambio de plan de Elena (<code>OS-80455</code>) sigue exactamente este camino, con un paso más: además del CoA al BNG, el servicio le pide al gestor de OLT que cambie el perfil de la línea en la OLT. Son dos sistemas, y la orden solo está cumplida cuando los dos confirman.</p><p>Recórrelo tú, salto por salto.</p></div><div class="lab" id="02-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Sigue la orden</h3></div><p class="hint">Elige una orden (el corte de Marcos, su reconexión o el cambio de plan de Elena) y avánzala paso a paso. En cada salto se enciende el sistema que actúa y aparece el mensaje que lleva, con sus campos. Compara cuántos saltos tiene cada orden y cuáles se repiten.</p><style>
+[id="02-lab-1"] svg{width:100%;min-width:560px;height:auto;display:block;background:var(--card);border-radius:8px;font-family:var(--f-display)}
+[id="02-lab-1"] .a2a-n rect{fill:var(--paper);stroke:var(--line);stroke-width:1.4}
+[id="02-lab-1"] .a2a-n text{fill:var(--ink);font-size:12px;font-weight:600}
+[id="02-lab-1"] .a2a-n text.s{fill:var(--muted);font-size:10px;font-weight:500}
+[id="02-lab-1"] .a2a-n.on rect{fill:var(--accent-soft);stroke:var(--accent);stroke-width:2.4}
+[id="02-lab-1"] .a2a-n.off{opacity:.35}
+[id="02-lab-1"] .a2a-e{stroke:var(--line);stroke-width:1.6;fill:none}
+[id="02-lab-1"] .a2a-e.on{stroke:var(--c-apl);stroke-width:3.4}
+[id="02-lab-1"] .a2a-e.hecho{stroke:var(--c-apl);stroke-width:1.6;stroke-dasharray:4 4}
+[id="02-lab-1"] .a2a-pkt{fill:var(--warm)}
+[id="02-lab-1"] pre.a2a-msg{margin:0;font:500 .82rem/1.45 var(--f-mono);white-space:pre-wrap;word-break:break-word;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px 10px}
+@media (prefers-reduced-motion: reduce){[id="02-lab-1"] .a2a-pkt{display:none}}
+</style>
+<div class="btns" role="group" aria-label="Orden">
+  <button type="button" data-o="corte" aria-pressed="true">Corte de Marcos</button>
+  <button type="button" data-o="reconexion" aria-pressed="false">Reconexión de Marcos</button>
+  <button type="button" data-o="plan" aria-pressed="false">Cambio de plan de Elena</button>
+</div>
+<div class="lab-desliza" style="overflow-x:auto"><svg id="a2a-svg" viewBox="0 0 720 280" role="img" aria-label="Los sistemas por los que pasa la orden: BSS, servicio de órdenes, base de suscriptores, gestor de OLT, BNG-NORTE-1 y la casa; se resalta el salto actual"></svg></div>
+<div class="btns">
+  <button type="button" id="a2a-ant">← Anterior</button>
+  <button type="button" id="a2a-sig" class="primary">Siguiente salto →</button>
+  <button type="button" id="a2a-play">Reproducir</button>
+  <button type="button" id="a2a-rei">Reiniciar</button>
+</div>
+<div class="readout texto" id="a2a-out" aria-live="polite"></div></div></section>
+<section><h2>El camino lento: un cambio de plantilla que llega al BNG por el despliegue</h2><div class="prose"><p>El tercer camino no empieza ni en una casa ni en el negocio, sino en una decisión de diseño. A principios de año, la urbanizadora anunció la segunda etapa de Las Acacias, unas manzanas nuevas junto al barrio, y el área de planificación decidió darle su propio pool, separado del <code>100.64.12.0/22</code> de la primera. Noelia tiene que agregarlo en los dos BNG.</p><p>Ella no entra a la consola de <code>BNG-NORTE-1</code>. Cambia un archivo de datos en el repositorio, genera la configuración nueva con las plantillas, mira la diferencia línea por línea, la manda a revisión, la prueba en un laboratorio con BNG virtuales y la despliega primero en <code>BNG-NORTE-2</code>, el respaldo, con un protocolo que la deshace solo si algo sale mal. Verifica que las sesiones siguen sanas y recién entonces la aplica en <code>BNG-NORTE-1</code>.</p></div><figure class="fig fig-flujo" id="02-diagrama-4"><div class="lienzo"><svg viewBox="0 0 1040 500" style="min-width:760px" role="img" aria-label="El camino lento, un pool nuevo para Las Acacias, en horas y días: Noelia cambia el archivo de datos en el repositorio; el repositorio genera la configuración y muestra la diferencia; la tubería prueba que el pool nuevo no se pise con otro; un compañero revisa y aprueba; el despliegue aplica el cambio en BNG-NORTE-2 con un commit que se deshace solo si nadie lo confirma; se verifican sesiones y rechazos; y recién entonces el mismo cambio llega a BNG-NORTE-1. A la izquierda, la duración típica de cada paso.">
+  <defs>
+    <marker id="a24-fl-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-red)"/></marker>
+  </defs>
+  <rect x="85" y="16" width="130" height="50" rx="10" class="caja"/><text x="97" y="38" class="t t-b">Noelia</text><text x="97" y="56" class="t t-s t-m">ingeniera de red</text>
+  <rect x="235" y="16" width="130" height="50" rx="10" class="c-red"/><text x="247" y="38" class="t t-b">Repositorio</text><text x="247" y="56" class="t t-s">datos y plantillas</text>
+  <rect x="385" y="16" width="130" height="50" rx="10" class="caja"/><text x="397" y="38" class="t t-b">Revisión</text><text x="397" y="56" class="t t-s t-m">un compañero</text>
+  <rect x="535" y="16" width="130" height="50" rx="10" class="caja"/><text x="547" y="38" class="t t-b">Tubería y</text><text x="547" y="56" class="t t-b">despliegue</text>
+  <rect x="685" y="16" width="150" height="50" rx="10" class="caja"/><text x="697" y="38" class="t t-b t-mono">BNG-NORTE-2</text><text x="697" y="56" class="t t-s t-m">respaldo: primero</text>
+  <rect x="855" y="16" width="150" height="50" rx="10" class="caja"/><text x="867" y="38" class="t t-b t-mono">BNG-NORTE-1</text><text x="867" y="56" class="t t-s t-m">principal: después</text>
+  <line x1="150" y1="66" x2="150" y2="470" class="vida"/>
+  <line x1="300" y1="66" x2="300" y2="470" class="vida"/>
+  <line x1="450" y1="66" x2="450" y2="470" class="vida"/>
+  <line x1="600" y1="66" x2="600" y2="470" class="vida"/>
+  <line x1="760" y1="66" x2="760" y2="470" class="vida"/>
+  <line x1="930" y1="66" x2="930" y2="470" class="vida"/>
+  <text x="10" y="92" class="t t-xs t-b t-m">TARDA</text>
+
+  <text x="10" y="124" class="t t-s t-mono t-b">min</text>
+  <line x1="150" y1="122" x2="298" y2="124" class="ln s-red" style="stroke-width:2.2" marker-end="url(#a24-fl-red)"/>
+  <text x="158" y="114" class="t t-s">① pool nuevo en los datos</text>
+
+  <text x="10" y="168" class="t t-s t-mono t-b">min</text>
+  <line x1="300" y1="164" x2="152" y2="166" class="ln s-red ln-d" style="stroke-width:2" marker-end="url(#a24-fl-red)"/>
+  <text x="160" y="157" class="t t-s">② render y diff</text>
+
+  <text x="10" y="214" class="t t-s t-mono t-b">min</text>
+  <line x1="300" y1="212" x2="598" y2="214" class="ln s-red" style="stroke-width:2.2" marker-end="url(#a24-fl-red)"/>
+  <text x="308" y="204" class="t t-s">③ pruebas: el pool no pisa a otro</text>
+
+  <text x="10" y="262" class="t t-s t-mono t-b">horas</text>
+  <line x1="600" y1="250" x2="452" y2="252" class="ln s-red" style="stroke-width:2" marker-end="url(#a24-fl-red)"/>
+  <text x="462" y="243" class="t t-s">④ pide revisión</text>
+  <line x1="450" y1="276" x2="598" y2="278" class="ln s-red ln-d" style="stroke-width:2" marker-end="url(#a24-fl-red)"/>
+  <text x="462" y="294" class="t t-s">aprobado</text>
+
+  <text x="10" y="336" class="t t-s t-mono t-b">ventana</text>
+  <line x1="600" y1="332" x2="758" y2="334" class="ln s-red" style="stroke-width:2.4" marker-end="url(#a24-fl-red)"/>
+  <text x="608" y="316" class="t t-s">⑤ NETCONF</text><text x="608" y="327" class="t t-s t-m" style="font-size:10px">commit confirmado</text>
+
+  <text x="10" y="380" class="t t-s t-mono t-b">min</text>
+  <rect x="690" y="358" width="140" height="34" rx="6" class="c-red"/>
+  <text x="700" y="372" class="t t-s">⑥ verificar sesiones</text><text x="700" y="386" class="t t-s">y rechazos</text>
+
+  <text x="10" y="434" class="t t-s t-mono t-b">ventana</text>
+  <line x1="600" y1="430" x2="928" y2="432" class="ln s-red" style="stroke-width:2.4" marker-end="url(#a24-fl-red)"/>
+  <text x="608" y="422" class="t t-s">⑦ el mismo cambio en el principal</text>
+
+  <text x="520" y="492" text-anchor="middle" class="t t-s t-m">El camino lento abre las puertas que los caminos rápidos usan: un perfil o un pool tiene que existir antes de que RADIUS lo nombre.</text>
+</svg></div><figcaption><b>El camino lento: un pool nuevo para Las Acacias.</b> Seis participantes: Noelia, el repositorio, la revisión de un compañero, la tubería con el despliegue, <code>BNG-NORTE-2</code> y <code>BNG-NORTE-1</code>; el tiempo corre hacia abajo y la escala es de horas y días. ① Noelia cambia el archivo de datos. ② El repositorio genera la configuración y muestra la diferencia. ③ La tubería prueba que el pool nuevo no se pise con otro. ④ La tubería pide la revisión de un compañero, que aprueba. ⑤ El despliegue aplica el cambio en <code>BNG-NORTE-2</code> con un <i>commit</i> que se deshace solo si nadie lo confirma. ⑥ Se verifican sesiones y rechazos. ⑦ El mismo cambio en <code>BNG-NORTE-1</code>. A la izquierda, la duración típica de cada paso: minutos para generar y probar, horas para revisar, una ventana de mantenimiento para aplicar.</figcaption></figure><div class="prose"><p>El camino lento casi nunca tiene prisa, pero tiene una relación delicada con los otros dos: <b>abre las puertas que los caminos rápidos usan</b>. Si el área de producto lanza Hogar 1000, el perfil <code>PLAN-1000</code> tiene que existir en todos los BNG <b>antes</b> de que el servicio de órdenes escriba la primera fila con ese plan. Si el orden se invierte, el camino de ida le manda al BNG el nombre de un perfil que no conoce, y la sesión no abre o abre con un perfil por defecto. Por eso, en Fibra Ejemplo, el catálogo del BSS no habilita un plan nuevo hasta que Noelia confirma que el perfil está desplegado en toda la red.</p></div></section>
+<section><h2>Sincrónico o por eventos: cuándo esperar la respuesta y cuándo encolar</h2><div class="prose"><p>Cada salto de los tres caminos se puede hacer de dos maneras. En una llamada <b>sincrónica</b> (<i>synchronous</i>), quien pregunta espera la respuesta antes de seguir, como en una llamada telefónica. En una comunicación <b>por eventos</b> (<i>event-driven</i>), deja el mensaje en una <b>cola</b> (<i>queue</i>), una lista de espera ordenada, y sigue con lo suyo; otro programa lo toma cuando puede, como un buzón de mensajes.</p><p>La regla para elegir es preguntarse <b>quién está esperando y cuánto puede esperar</b>:</p><div class="tbl"><table><thead><tr><th>Salto</th><th>Cómo</th><th>Por qué</th></tr></thead><tbody><tr><td>BNG → RADIUS (Access-Request)</td><td>Sincrónico, en milisegundos</td><td>La casa está esperando su dirección; no hay nada que encolar</td></tr><tr><td>BSS → servicio de órdenes</td><td>Se guarda y se encola; se contesta «recibida» enseguida</td><td>El BSS no debe esperar a la red, y la orden no se puede perder si la red tarda</td></tr><tr><td>Servicio de órdenes → BNG (CoA)</td><td>Sincrónico dentro del servicio: espera el ACK, con reintentos</td><td>El servicio necesita saber si la sesión cambió para marcar la orden</td></tr><tr><td>Servicio de órdenes → BSS (orden cumplida)</td><td>Por eventos</td><td>Al BSS le basta enterarse; nadie está esperando ese aviso</td></tr><tr><td>BNG → RADIUS (contabilidad)</td><td>Sincrónico, pero solo guarda y contesta; con mucho tráfico conviene encolarla</td><td>La contabilidad no debe frenar a las autenticaciones</td></tr><tr><td>Repositorio → BNG (configuración)</td><td>Sincrónico y vigilado por una persona</td><td>Es lento, raro y tiene que poder deshacerse</td></tr></tbody></table></div></div><figure class="fig fig-comparacion" id="02-diagrama-5"><div class="lienzo"><svg viewBox="0 0 960 470" style="min-width:760px" role="img" aria-label="Esperar o encolar, con el mismo corte de Marcos y un BNG que no contesta. A la izquierda, todo sincrónico: el BSS llama al servicio, que escribe la base, manda el CoA y espera el ACK antes de contestar; el BSS queda esperando, a los 30 segundos recibe un error, no sabe si la orden se cumplió y, si el servicio se cae a la mitad, la orden se pierde. A la derecha, con cola: el servicio guarda la orden y contesta recibida en milisegundos; un trabajador la toma de la cola, escribe la base, manda el CoA y lo reintenta hasta que el BNG contesta; el BSS recibe recibida al instante y cumplida minutos después, y nada se pierde.">
+  <defs>
+    <marker id="a25-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" class="fl-muted"/></marker>
+  </defs>
+  <text x="240" y="26" text-anchor="middle" class="t t-xs t-b t-m">TODO SINCRÓNICO</text>
+  <text x="720" y="26" text-anchor="middle" class="t t-xs t-b t-m">CON COLA</text>
+  <line x1="480" y1="14" x2="480" y2="364" class="ln ln-d"/>
+
+  
+  <rect x="60" y="42" width="360" height="40" rx="8" class="d-sis"/><text x="76" y="67" class="t t-b">BSS: «cortar la cuenta 48037»</text>
+  <line x1="240" y1="82" x2="240" y2="100" class="ln" style="stroke-width:2" marker-end="url(#a25-fl)"/>
+  <rect x="60" y="102" width="360" height="118" rx="8" class="c-apl"/>
+  <text x="76" y="126" class="t t-b">Servicio de órdenes, mientras el BSS espera</text>
+  <text x="76" y="150" class="t t-s">1. escribe <tspan class="t-mono">suspendido</tspan> en la base</text>
+  <text x="76" y="170" class="t t-s">2. manda el CoA a <tspan class="t-mono">BNG-NORTE-1</tspan></text>
+  <text x="76" y="190" class="t t-s">3. espera el ACK… que no llega</text>
+  <text x="76" y="210" class="t t-s">4. reintenta… y el BSS sigue esperando</text>
+  <rect x="24" y="42" width="20" height="270" rx="4" class="d-sis"/>
+  <text x="34" y="330" text-anchor="middle" class="t t-xs t-b k-sis">BSS</text>
+  <text x="34" y="344" text-anchor="middle" class="t t-xs t-b k-sis">ESPERA</text>
+  <line x1="240" y1="220" x2="240" y2="238" class="ln" style="stroke-width:2" marker-end="url(#a25-fl)"/>
+  <rect x="60" y="240" width="360" height="72" rx="8" class="caja" style="stroke:var(--warm);stroke-width:2"/>
+  <text x="76" y="264" class="t t-s t-b k-warm">a los 30 s: error por tiempo de espera</text>
+  <text x="76" y="284" class="t t-s">¿se cumplió? el BSS no lo sabe</text>
+  <text x="76" y="302" class="t t-s">si el servicio se cae a la mitad, la orden se pierde</text>
+
+  
+  <rect x="540" y="42" width="360" height="40" rx="8" class="d-sis"/><text x="556" y="67" class="t t-b">BSS: «cortar la cuenta 48037»</text>
+  <line x1="720" y1="82" x2="720" y2="100" class="ln" style="stroke-width:2" marker-end="url(#a25-fl)"/>
+  <rect x="540" y="102" width="360" height="40" rx="8" class="c-apl"/>
+  <text x="556" y="127" class="t t-s">guarda la orden y contesta <tspan class="t-b">«recibida»</tspan> · 20 ms</text>
+  <line x1="720" y1="142" x2="720" y2="160" class="ln" style="stroke-width:2" marker-end="url(#a25-fl)"/>
+  <rect x="540" y="162" width="360" height="40" rx="8" class="caja"/>
+  <text x="556" y="187" class="t t-s">cola: <tspan class="t-mono">[ cortar 48037 ]</tspan> espera su turno</text>
+  <line x1="720" y1="202" x2="720" y2="220" class="ln" style="stroke-width:2" marker-end="url(#a25-fl)"/>
+  <rect x="540" y="222" width="360" height="58" rx="8" class="c-apl"/>
+  <text x="556" y="246" class="t t-s">un trabajador la toma: base, CoA, espera el ACK</text>
+  <text x="556" y="266" class="t t-s">si no llega, reintenta más tarde; la orden sigue guardada</text>
+  <line x1="720" y1="280" x2="720" y2="298" class="ln" style="stroke-width:2" marker-end="url(#a25-fl)"/>
+  <rect x="540" y="300" width="360" height="54" rx="8" class="caja" style="stroke:var(--good);stroke-width:2"/>
+  <text x="556" y="324" class="t t-s">el BSS ve «recibida» al instante y «cumplida»</text>
+  <text x="556" y="342" class="t t-s">cuando el BNG contesta: nada se pierde</text>
+
+  <text x="480" y="400" text-anchor="middle" class="t t-s t-m">La cola cuesta unos segundos en que el estado deseado y el real no coinciden;</text>
+  <text x="480" y="418" text-anchor="middle" class="t t-s t-m">la reconciliación nocturna atrapa los casos en que esa diferencia no se cierra sola.</text>
+</svg></div><figcaption><b>Esperar o encolar.</b> Dos columnas con el mismo corte de Marcos. A la izquierda, todo sincrónico: el BSS llama al servicio, que escribe la base, manda el CoA y espera el ACK antes de contestar; si el BNG tarda, el BSS espera, y si algo se cae a la mitad, la orden se pierde y el BSS no sabe si se cumplió. A la derecha, con cola: el servicio guarda la orden y contesta al instante; un trabajador la toma de la cola, la aplica y la reintenta si falla. Debajo de cada columna, qué ve el BSS cuando el BNG no contesta: un error a los 30 segundos a la izquierda; «recibida» y, minutos después, «cumplida», a la derecha.</figcaption></figure><div class="prose"><p>La cola tiene un costo: el sistema queda <b>eventualmente consistente</b> (<i>eventually consistent</i>). Durante unos segundos, el BSS sabe que Marcos debe estar suspendido y su sesión todavía no lo está. Ese intervalo es el precio de no perder órdenes, y la reconciliación nocturna es la red de seguridad para los casos en que el intervalo no se cierra solo.</p><p>Ahora rompe el sistema a propósito.</p></div><div class="lab" id="02-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Quita una pieza</h3></div><p class="hint">Apaga la base de suscriptores, la cola del servicio de órdenes o el BNG de respaldo, y lanza el mismo lote: un corte, una reconexión, un cambio de plan y una casa que se reconecta después de un corte de luz. Activa también la caída del BNG principal. Mira qué orden se pierde, cuál solo se retrasa y cuál ni se entera.</p><style>
+[id="02-lab-2"] svg{width:100%;min-width:540px;height:auto;display:block;background:var(--card);border-radius:8px;font-family:var(--f-display)}
+[id="02-lab-2"] .a2b-p rect{fill:var(--paper);stroke:var(--line);stroke-width:1.4}
+[id="02-lab-2"] .a2b-p text{fill:var(--ink);font-size:12px;font-weight:600}
+[id="02-lab-2"] .a2b-p.off rect{stroke:var(--warm);stroke-dasharray:4 3}
+[id="02-lab-2"] .a2b-p.off text{fill:var(--muted)}
+[id="02-lab-2"] .a2b-x{stroke:var(--warm);stroke-width:3}
+[id="02-lab-2"] .a2b-l{stroke:var(--line);stroke-width:1.6}
+[id="02-lab-2"] table{width:100%;border-collapse:collapse;font:500 .86rem var(--f-display)}
+[id="02-lab-2"] td,[id="02-lab-2"] th{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top;text-align:left}
+[id="02-lab-2"] .a2b-chip{display:inline-block;padding:2px 8px;border-radius:999px;font-weight:700;font-size:.78rem;white-space:nowrap}
+[id="02-lab-2"] .a2b-ok{background:var(--good-soft);color:var(--good)}
+[id="02-lab-2"] .a2b-ret{background:var(--accent-soft);color:var(--accent)}
+[id="02-lab-2"] .a2b-mal{background:var(--warm-soft);color:var(--warm)}
+</style>
+<p class="hint">Aprieta una pieza para apagarla (otra vez para encenderla). Los cambios se aplican al lote al instante.</p>
+<div class="btns" role="group" aria-label="Piezas que se apagan">
+  <button type="button" data-p="base" aria-pressed="false">Apagar la base de suscriptores</button>
+  <button type="button" data-p="cola" aria-pressed="false">Apagar la cola de órdenes</button>
+  <button type="button" data-p="resp" aria-pressed="false">Apagar BNG-NORTE-2 (respaldo)</button>
+  <button type="button" data-p="cae1" aria-pressed="false">BNG-NORTE-1 se reinicia</button>
+</div>
+<div class="lab-desliza" style="overflow-x:auto"><svg id="a2b-svg" viewBox="0 0 700 150" role="img" aria-label="Las piezas del sistema; las apagadas aparecen tachadas"></svg></div>
+<div class="tbl"><table><thead><tr><th>En el lote</th><th>Resultado</th><th>Por qué</th></tr></thead><tbody id="a2b-tb"></tbody></table></div>
+<div class="readout texto" id="a2b-out" aria-live="polite"></div></div></section>
+<section><h2>Lo que ya existe en el mercado</h2><div class="prose"><p>Nada de esto obliga a escribir todo desde cero. El servidor RADIUS, en particular, casi nunca se escribe: se usa uno existente y se le agrega la lógica propia. Algunos ejemplos públicos del mercado:</p><ul><li><b>Servidores RADIUS.</b> <b>FreeRADIUS</b>, de código abierto y el más usado, con módulos para leer bases SQL y para delegar decisiones a un servicio propio (capítulo <a href="06-freeradius-por-dentro.html">6</a>); <b>Radiator</b>, comercial y muy configurable; y los servidores de políticas que venden los grandes fabricantes de redes.</li><li><b>Interfaces sobre FreeRADIUS.</b> <b>daloRADIUS</b> y <b>OpenWISP RADIUS</b> agregan pantallas web y una API para cargar clientes, planes y grupos.</li><li><b>Plataformas de gestión de proveedores de Internet</b> (<i>ISP management platforms</i>), como <b>Splynx</b>, <b>UISP</b> o <b>Sonar</b>, que juntan en un solo producto la facturación, el portal del cliente, la base de suscriptores y el envío de CoA. Son comunes en operadores pequeños y medianos.</li></ul><p>La diferencia entre construir y comprar se discute con números en el capítulo <a href="16-operar-y-elegir.html">Operar y elegir</a>. Lo que sirve desde ya es reconocer que todas esas opciones tienen las mismas seis piezas de este capítulo, aunque algunas vengan juntas en un mismo producto. Una plataforma que hace de BSS y de servicio de órdenes a la vez sigue teniendo que decidir quién es dueño de cada dato.</p></div><div class="caso"><b>Un caso real</b><p>Un operador FTTH de la región tenía el servidor RADIUS conectado directo a la base de datos de su sistema de facturación: para cada Access-Request, consultaba la tabla de clientes del BSS. Funcionó durante años, con pocos miles de clientes. Una madrugada, una tarea pesada de cierre de mes bloqueó esa tabla durante cuarenta minutos, justo cuando un corte de energía en una zona hizo que unas tres mil casas se reconectaran a la vez. Ninguna consiguió sesión hasta que terminó el cierre. La corrección fue separar las dos cosas: una base de suscriptores propia de RADIUS, alimentada por un servicio que recibe los cambios del BSS, y una reconciliación nocturna que compara las dos. La lección: el dueño del dato no tiene por qué ser quien lo sirve en tiempo real.</p></div><div class="ml"><b>En la práctica</b><p>Ante un «pagué y sigo cortado», el mapa de este capítulo da el orden de las preguntas, de izquierda a derecha. ¿El pago llegó al BSS? ¿El BSS mandó la orden de reconexión y el servicio de órdenes la recibió? ¿La fila de la base ya dice <code>activo</code>? ¿El CoA volvió con ACK? ¿Qué perfil tiene la sesión en el BNG? La primera respuesta que sea «no» dice dónde está el problema. La pantalla de soporte del capítulo <a href="16-operar-y-elegir.html">Operar y elegir</a> pone todas esas respuestas lado a lado.</p></div><div class="prose"><p>Lo que se lleva Ramiro de seguir la orden de Marcos es una regla de arquitectura: <b>cada dato tiene un solo dueño; los demás sistemas guardan copias que hay que poder reconstruir.</b></p></div><div class="quiz"><h3>Pruébate</h3><details><summary>¿Por qué el servidor RADIUS no consulta al BSS en cada Access-Request?</summary><p>Porque una lentitud o una caída del BSS dejaría sin Internet a quien se conecta en ese momento, y porque el BSS no está hecho para aguantar cientos de consultas por segundo la noche en que vuelve la luz. RADIUS lee una copia propia, la base de suscriptores.</p></details><details><summary>El servicio de órdenes recibe un corte. ¿Por qué escribe primero la base y después manda el CoA?</summary><p>Para que cualquier sesión que se abra después, por ejemplo si la del cliente se cae en el medio, reciba ya el estado nuevo en su Access-Accept. Al revés, podría volver con el estado viejo.</p></details><details><summary>Si el BSS dice que Marcos pagó y la base de suscriptores dice <code>suspendido</code>, ¿quién tiene razón y qué se hace?</summary><p>El BSS, que es el dueño del estado de la cuenta. Se corrige la base y se manda el CoA de reconexión; la reconciliación nocturna existe para encontrar estas diferencias.</p></details><details><summary>¿Por qué el perfil <code>PLAN-1000</code> tiene que estar desplegado en los BNG antes de que se venda el primer Hogar 1000?</summary><p>Porque el camino de ida le va a mandar ese nombre al BNG en el Access-Accept, y si el BNG no lo conoce, la sesión no abre o abre con un perfil por defecto. El camino lento tiene que abrir la puerta antes de que el rápido la use.</p></details><details><summary>¿Qué gana el sistema al encolar las órdenes del BSS en lugar de procesarlas mientras el BSS espera?</summary><p>Que el BSS recibe «recibida» al instante aunque la red tarde, y que la orden no se pierde si algo se cae a la mitad: queda guardada y se reintenta. A cambio, durante unos segundos el estado deseado y el real no coinciden.</p></details></div><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué significa que una operación sea idempotente, y por qué los métodos PUT y DELETE de HTTP se definen así y POST no?<small>Pista: busca «idempotent HTTP methods <a href="https://www.rfc-editor.org/rfc/rfc9110" target="_blank" rel="noopener">RFC 9110</a>».</small></li><li>¿Qué es el teorema CAP y qué tiene que ver con la «consistencia eventual»?<small>Pista: busca «CAP theorem eventual consistency».</small></li><li>¿Qué es el patrón «outbox transaccional» y qué problema resuelve cuando un servicio tiene que escribir en su base y además publicar un evento?<small>Pista: busca «transactional outbox pattern».</small></li><li>¿Qué productos se usan como colas de mensajes en los operadores, y en qué se diferencian una cola de tareas y un registro de eventos?<small>Pista: busca «RabbitMQ vs Kafka».</small></li><li>¿Qué norma o marco describe la separación entre BSS y OSS que usan los operadores, y quién la publica?<small>Pista: busca «TM Forum eTOM Open Digital Architecture».</small></li></ol></div><div class="vids"><span>Para saber más</span><a class="vid" href="https://aaramirez.github.io/bng/06-cambiar-en-caliente.html" target="_blank" rel="noopener">BNG, capítulo «Cambiar en caliente»: el corte y la reconexión desde la red <small>lectura</small></a><a class="vid" href="https://aaramirez.github.io/arquitectura-de-sistemas-telco/temario.html" target="_blank" rel="noopener">Arquitectura de los sistemas de un telco: el mapa de BSS, OSS y red <small>curso</small></a><a class="vid" href="https://aaramirez.github.io/telco/44-corte-y-reconexion.html" target="_blank" rel="noopener">Corte y reconexión, capítulo 44 de Cómo funciona un telco <small>lectura</small></a><a class="vid" href="https://www.rfc-editor.org/rfc/rfc5176" target="_blank" rel="noopener">RFC 5176: autorización dinámica en RADIUS, CoA y Disconnect (inglés) <small>norma</small></a><a class="vid" href="https://openwisp-radius.readthedocs.io/" target="_blank" rel="noopener">OpenWISP RADIUS: documentación de una interfaz de código abierto sobre FreeRADIUS (inglés) <small>referencia</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const N={bss:[14,117,'BSS','cobranza y ventas'],srv:[160,117,'Servicio de órdenes','Ramiro'],base:[316,28,'Base de suscriptores','y sesiones vivas'],olt:[316,206,'Gestor de OLT','Valentina'],bng:[472,117,'BNG-NORTE-1','puerto 3799'],casa:[612,117,'Casa','la sesión']};
+  const W=104,H=48;
+  const POR='http://pagos.fibraejemplo.example/portal';
+  const O={
+    corte:{t:'Corte de Marcos (orden OS-80470)',casa:'Casa 37',p:[
+      ['bss','srv','POST /ordenes\nIdempotency-Key: bss-OS-80470\n{"orden": "OS-80470", "tipo": "cortar", "cliente": 48037}','El BSS venció el plazo de gracia de la cuenta 48037 y manda la orden con una clave única: si la manda dos veces, el servicio la reconoce.'],
+      ['srv','bss','202 Accepted\n{"orden": "OS-80470", "estado": "encolada",\n "seguimiento": "/ordenes/bss-OS-80470"}','El servicio guardó la orden y contesta enseguida. El BSS no espera a la red.'],
+      ['srv','base','UPDATE suscriptores SET estado = \'suspendido\'\nWHERE cliente = 48037','Primero la base: cualquier sesión que se abra desde ahora ya sale suspendida.'],
+      ['base','srv','sesión viva de 48037:\n  BNG = BNG-NORTE-1\n  User-Name = "OLT-NORTE-1 xpon 0/5/0:27"\n  Acct-Session-Id = (el que mandó el BNG en el Start)','La tabla de sesiones vivas, armada con la contabilidad, dice a qué BNG mandar el CoA.'],
+      ['srv','bng','CoA-Request (código 43) → UDP 3799\n  Acct-Session-Id = …\n  X-Perfil-Servicio = "SUSPENDIDO"\n  X-Redireccion-Portal = "'+POR+'"','La orden a la sesión abierta, con los atributos de la marca X.'],
+      ['bng','casa','(ningún mensaje a la casa)\nla sesión pasa a 1 Mbps y solo deja llegar al portal','El BNG cambia las colas y los filtros de la sesión. La casa no recibe nada: solo nota que todo la lleva al portal.'],
+      ['bng','srv','CoA-ACK (código 44)','«Hecho.» Sin este ACK la orden no se da por cumplida.'],
+      ['srv','bss','evento orden.cumplida\n{"orden": "OS-80470", "resultado": "ok"}','El servicio marca la orden y avisa al BSS, que ya no espera nada: es un evento.']]},
+    reconexion:{t:'Reconexión de Marcos (orden OS-80471)',casa:'Casa 37',p:[
+      ['bss','srv','POST /ordenes\nIdempotency-Key: bss-OS-80471\n{"orden": "OS-80471", "tipo": "reconectar", "cliente": 48037}','Marcos pagó por teléfono a Lucía a las 10:12; el pago llegó al BSS y el BSS manda la orden contraria.'],
+      ['srv','bss','202 Accepted\n{"orden": "OS-80471", "estado": "encolada",\n "seguimiento": "/ordenes/bss-OS-80471"}','Igual que antes: guardada y contestada en milisegundos.'],
+      ['srv','base','UPDATE suscriptores SET estado = \'activo\'\nWHERE cliente = 48037','La fila vuelve a «activo». Su plan, PLAN-500, nunca se borró.'],
+      ['base','srv','sesión viva de 48037:\n  BNG = BNG-NORTE-1','La sesión sigue abierta en el mismo BNG: nunca se cortó.'],
+      ['srv','bng','CoA-Request (código 43) → UDP 3799\n  Acct-Session-Id = …\n  X-Perfil-Servicio = "PLAN-500"','El mismo mensaje del corte con el perfil de su plan.'],
+      ['bng','casa','(ningún mensaje a la casa)\nla sesión vuelve a 500/250 Mbps, sin portal','A las 10:12:09 la serie sigue donde quedó.'],
+      ['bng','srv','CoA-ACK (código 44)','«Hecho.»'],
+      ['srv','bss','evento orden.cumplida\n{"orden": "OS-80471", "resultado": "ok"}','El BSS registra que el servicio volvió.']]},
+    plan:{t:'Cambio de plan de Elena (orden OS-80455)',casa:'Casa 14',p:[
+      ['bss','srv','POST /ordenes\nIdempotency-Key: bss-OS-80455\n{"orden": "OS-80455", "tipo": "cambiar-plan", "cliente": 48211, "plan": "PLAN-500"}','Elena confirmó la subida en la aplicación.'],
+      ['srv','bss','202 Accepted\n{"orden": "OS-80455", "estado": "encolada",\n "seguimiento": "/ordenes/bss-OS-80455"}','Guardada y contestada.'],
+      ['srv','base','UPDATE suscriptores SET plan = \'PLAN-500\'\nWHERE cliente = 48211','Primero la base.'],
+      ['srv','olt','cambiar perfil de línea\n  OLT-NORTE-1 0/5/3/1: LINEA-200 → LINEA-500','Este cambio también toca la OLT: el techo de la línea en la fibra compartida sube un poco por encima del plan nuevo. Lo hace el gestor de OLT.'],
+      ['olt','srv','hecho: perfil LINEA-500 verificado','El gestor confirma después de leer la OLT.'],
+      ['base','srv','sesión viva de 48211:\n  BNG = BNG-NORTE-1\n  User-Name = "OLT-NORTE-1 xpon 0/5/3:1"','Dónde está la sesión de Elena.'],
+      ['srv','bng','CoA-Request (código 43) → UDP 3799\n  Acct-Session-Id = …\n  X-Perfil-Servicio = "PLAN-500"','El perfil PLAN-500 ya existe en el BNG: lo creó el camino lento hace meses.'],
+      ['bng','casa','(ningún mensaje a la casa)\nlas colas de la sesión pasan de 200/100 a 500/250 Mbps','Sin cortar la videollamada.'],
+      ['bng','srv','CoA-ACK (código 44)','«Hecho.» Ahora sí confirmaron los dos sistemas.'],
+      ['srv','bss','evento orden.cumplida\n{"orden": "OS-80455", "resultado": "ok"}','Solo ahora la aplicación le dice a Elena «¡Listo!».']]}
+  };
+  let ord='corte', k=0, timer=null;
+  const cx=n=>N[n][0]+W/2, cy=n=>N[n][1]+H/2;
+  function borde(a,b){ // punto en el borde de la caja a hacia b
+    const dx=cx(b)-cx(a), dy=cy(b)-cy(a), sx=Math.abs(dx)/(W/2+4), sy=Math.abs(dy)/(H/2+4), s=Math.max(sx,sy)||1;
+    return [cx(a)+dx/s, cy(a)+dy/s];
+  }
+  function pintar(){
+    const o=O[ord], pasos=o.p, usados=new Set(); pasos.forEach(p=>{usados.add(p[0]);usados.add(p[1]);});
+    const act=k>0?pasos[k-1]:null;
+    let h='<defs><marker id="a2a-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker></defs>';
+    const aristas=[['bss','srv'],['srv','base'],['srv','olt'],['srv','bng'],['bng','casa'],['base','bng']];
+    aristas.forEach(([a,b])=>{const p=borde(a,b),q=borde(b,a);h+='<line x1="'+p[0]+'" y1="'+p[1]+'" x2="'+q[0]+'" y2="'+q[1]+'" class="a2a-e"/>';});
+    for(let i=0;i<k-1;i++){const [a,b]=pasos[i];const p=borde(a,b),q=borde(b,a);h+='<line x1="'+p[0]+'" y1="'+p[1]+'" x2="'+q[0]+'" y2="'+q[1]+'" class="a2a-e hecho"/>';}
+    if(act){const [a,b]=act;const p=borde(a,b),q=borde(b,a);
+      h+='<line x1="'+p[0]+'" y1="'+p[1]+'" x2="'+q[0]+'" y2="'+q[1]+'" class="a2a-e on" marker-end="url(#a2a-fl)"/>';
+      h+='<circle r="6" class="a2a-pkt"><animateMotion dur="0.9s" fill="freeze" path="M'+p[0]+' '+p[1]+' L'+q[0]+' '+q[1]+'"/></circle>';}
+    Object.keys(N).forEach(n=>{const [x,y,t,s]=N[n];const on=act&&(act[0]===n||act[1]===n);
+      const nom=n==='casa'?o.casa:t;
+      h+='<g class="a2a-n'+(on?' on':'')+(usados.has(n)?'':' off')+'"><rect x="'+x+'" y="'+y+'" width="'+W+'" height="'+H+'" rx="8"/>'+
+        '<text x="'+(x+8)+'" y="'+(y+20)+'">'+(nom.length>15?nom.replace('Base de suscriptores','Base de').replace('Servicio de órdenes','Servicio de'):nom)+'</text>'+
+        '<text class="s" x="'+(x+8)+'" y="'+(y+36)+'">'+(nom==='Base de suscriptores'?'suscriptores':nom==='Servicio de órdenes'?'órdenes':s)+'</text></g>';});
+    $('#a2a-svg').innerHTML=h;
+    const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+    if(!act){$('#a2a-out').innerHTML='<span class="big">'+o.t+'</span><span>'+pasos.length+' saltos. Aprieta «Siguiente salto» o «Reproducir».</span>';}
+    else{
+      const nombre=n=>n==='casa'?o.casa:N[n][2];
+      let fin='';
+      if(k===pasos.length){const nb=pasos.filter(p=>p[0]==='base'||p[1]==='base').length;
+        fin='<span class="ok">Orden cumplida en '+pasos.length+' saltos: '+nb+' tocan la base, '+pasos.filter(p=>p[1]==='bng').length+' llega al BNG'+(ord==='plan'?' y 2 pasan por el gestor de OLT':'')+'. Ninguno cambia la configuración de un equipo.</span>';}
+      $('#a2a-out').innerHTML='<span class="big">Salto '+k+' de '+pasos.length+': '+nombre(act[0])+' → '+nombre(act[1])+'</span><pre class="a2a-msg">'+esc(act[2])+'</pre><span>'+act[3]+'</span>'+fin;
+    }
+    $('#a2a-ant').disabled=k===0;$('#a2a-sig').disabled=k===pasos.length;
+  }
+  function parar(){if(timer){clearInterval(timer);timer=null;$('#a2a-play').textContent='Reproducir';}}
+  document.querySelectorAll('[id="02-lab-1"] [data-o]').forEach(b=>b.addEventListener('click',()=>{parar();ord=b.dataset.o;k=0;document.querySelectorAll('[id="02-lab-1"] [data-o]').forEach(x=>x.setAttribute('aria-pressed',x===b));pintar();}));
+  $('#a2a-sig').addEventListener('click',()=>{parar();if(k<O[ord].p.length){k++;pintar();}});
+  $('#a2a-ant').addEventListener('click',()=>{parar();if(k>0){k--;pintar();}});
+  $('#a2a-rei').addEventListener('click',()=>{parar();k=0;pintar();});
+  $('#a2a-play').addEventListener('click',()=>{if(timer){parar();return;}if(k>=O[ord].p.length)k=0;$('#a2a-play').textContent='Pausa';
+    timer=setInterval(()=>{if(k<O[ord].p.length){k++;pintar();}else parar();},1600);k++;pintar();});
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const st={base:false,cola:false,resp:false,cae1:false}; // true = apagado / caído
+  const P=[['bss',12,50,'BSS'],['srv',122,50,'Servicio'],['cola',122,104,'Cola'],['base',252,20,'Base'],['rad',252,90,'RADIUS'],['bng1',392,20,'BNG-NORTE-1'],['bng2',392,90,'BNG-NORTE-2'],['casa',552,55,'Casas']];
+  const OFF={cola:'cola',base:'base',bng1:'cae1',bng2:'resp'};
+  function svg(){
+    let h='';
+    [['bss','srv'],['srv','base'],['srv','cola'],['rad','base'],['srv','bng1'],['bng1','rad'],['bng2','rad'],['bng1','casa'],['bng2','casa'],['bng1','bng2']].forEach(([a,b])=>{
+      const A=P.find(p=>p[0]===a),B=P.find(p=>p[0]===b);h+='<line x1="'+(A[1]+55)+'" y1="'+(A[2]+17)+'" x2="'+(B[1]+55)+'" y2="'+(B[2]+17)+'" class="a2b-l"/>';});
+    P.forEach(([id,x,y,t])=>{const off=OFF[id]&&st[OFF[id]];
+      h+='<g class="a2b-p'+(off?' off':'')+'"><rect x="'+x+'" y="'+y+'" width="110" height="34" rx="7"/><text x="'+(x+10)+'" y="'+(y+22)+'">'+t+'</text>'+
+        (off?'<line x1="'+(x+4)+'" y1="'+(y+4)+'" x2="'+(x+106)+'" y2="'+(y+30)+'" class="a2b-x"/>':'')+'</g>';});
+    $('#a2b-svg').innerHTML=h;
+  }
+  const OK=['ok','Se cumple'],RET=['ret','Se retrasa'],MAL=['mal','Se pierde'],SIN=['mal','Sin servicio'],MED=['ret','Queda a medias'];
+  function orden(nombre,efecto){
+    if(st.base){
+      if(!st.cola) return [RET,'La orden queda guardada en la cola. Los trabajadores no pueden escribir la base y la reintentan; se cumple sola cuando la base vuelve. El BSS ve «recibida» y, más tarde, «cumplida».'];
+      return [MAL,'Sin cola y sin base, el servicio no tiene dónde guardar la orden: le contesta un error al BSS. Si el BSS no la reintenta, la orden se pierde y nadie se entera hasta la reconciliación.'];
+    }
+    if(st.cae1){
+      if(st.resp) return [RET,'La base se actualiza, pero el CoA no tiene a quién llegar: sin respaldo, las sesiones del barrio se cayeron con el principal. Cuando BNG-NORTE-1 vuelve, las casas abren sesión y el camino de ida ya les da '+efecto+'.'];
+      if(st.cola) return [MED,'La base se actualiza; el CoA va a BNG-NORTE-1, que no contesta, y sin cola nadie lo reintenta. La sesión, que ahora vive en BNG-NORTE-2 por el espejo, sigue como antes: base y sesión no coinciden hasta que la reconciliación lo encuentra.'];
+      return [RET,'La base se actualiza; el CoA a BNG-NORTE-1 no tiene respuesta y queda en la cola. Al reintentar, la tabla de sesiones vivas ya dice que la sesión está en BNG-NORTE-2, y el CoA llega ahí. Segundos de retraso.'];
+    }
+    if(st.cola) return [OK,'Sin cola, el servicio procesa la orden mientras el BSS espera: escribe la base, manda el CoA y contesta cuando llega el ACK. Funciona, pero es frágil: si el CoA tardara o algo se cayera a la mitad, la orden se perdería.'];
+    return [OK,'Recorre el camino de vuelta completo: cola, base, CoA y ACK en segundos.'];
+  }
+  function casa(){
+    if(st.base) return [SIN,'El camino de ida necesita la base: RADIUS no puede saber quién es la casa ni qué plan tiene, y no hay respuesta que dar. La casa queda sin sesión hasta que la base vuelve (salvo una regla de respaldo, que se ve en el capítulo 13).'];
+    if(st.cae1&&st.resp) return [SIN,'No hay ningún BNG que atienda al barrio: el principal se reinicia y el respaldo está apagado. Las casas esperan.'];
+    if(st.cae1) return [OK,'BNG-NORTE-2 toma la sesión por el espejo; si la casa abre una nueva, pregunta a RADIUS como siempre. El cliente casi no lo nota.'];
+    return [OK,'Pregunta a RADIUS, que lee la base y contesta en milisegundos. La cola y el BSS no participan.'];
+  }
+  function pintar(){
+    svg();
+    const filas=[['Corte de Marcos (casa 37)',orden('corte','el perfil SUSPENDIDO')],['Reconexión de una casa que pagó',orden('reconexión','su plan')],['Cambio de plan de Elena a 500 Mbps',orden('plan','PLAN-500')],['Carmen (casa 214) se reconecta después de un corte de luz',casa()]];
+    $('#a2b-tb').innerHTML=filas.map(([n,[r,t]])=>'<tr><td>'+n+'</td><td><span class="a2b-chip a2b-'+r[0]+'">'+r[1]+'</span></td><td>'+t+'</td></tr>').join('');
+    const c={ok:0,ret:0,mal:0};filas.forEach(([,[r]])=>c[r[0]]++);
+    let extra='';
+    if(st.resp&&!st.cae1) extra='<span>Con el respaldo apagado y el principal sano, nada cambia hoy: el riesgo aparece recién si el principal falla. Prueba encender «BNG-NORTE-1 se reinicia».</span>';
+    if(!st.base&&!st.cola&&!st.resp&&!st.cae1) extra='<span>Todo encendido. Apaga una pieza y mira qué cambia.</span>';
+    $('#a2b-out').innerHTML='<span class="big">'+c.ok+' se cumplen · '+c.ret+' se retrasan o quedan a medias · '+c.mal+' se pierden o quedan sin servicio</span>'+extra+
+      (st.base&&!st.cola?'<span class="warn">La base es la pieza más delicada: sin ella no hay altas, ni cortes, ni sesiones nuevas.</span>':'')+
+      (st.base&&st.cola?'<span class="warn">Sin cola, una caída de la base convierte órdenes retrasadas en órdenes perdidas.</span>':'');
+  }
+  document.querySelectorAll('[id="02-lab-2"] [data-p]').forEach(b=>b.addEventListener('click',()=>{const p=b.dataset.p;st[p]=!st[p];b.setAttribute('aria-pressed',st[p]);pintar();}));
+  pintar();
+})();
+</script>
+</body>
+</html>

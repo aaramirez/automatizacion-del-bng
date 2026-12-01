@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hablarle al BNG · Automatizar el BNG: RADIUS, políticas y configuración como código · Automatizar el BNG: RADIUS, políticas y configuración como código</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Cómo se construye el software que gestiona los BNG de un operador: el servidor RADIUS y su base de suscriptores, los atributos de cada fabricante, el servicio que convierte las órdenes del negocio en RADIUS y CoA, la contabilidad, la configuración del BNG como código con plantillas, NETCONF y gNMI, y la escala, la seguridad, las pruebas y la operación de todo eso.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="hablarle-al-bng">
+<header class="topbar"><a class="brand" href="index.html"><b>Automatizar</b> el BNG</a><span class="eyebrow">Curso visual e interactivo · Telco</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 11 DE 16</span><h1>Hablarle al BNG: consola, NETCONF y YANG, y gNMI</h1><p class="lede">La configuración ya se genera desde datos y plantillas; falta llevarla al equipo. Este capítulo recorre las tres puertas de un BNG: la consola manejada por un programa, que funciona hasta que cambia la versión; NETCONF con su modelo YANG, que valida antes de tocar y deshace solo lo que nadie confirma; y gNMI, que escribe por el mismo canal por el que mide.</p></header>
+<section><div class="prose"><p>Son las 2:10 de un martes y Noelia tiene abierta la ventana de mantenimiento. El cambio de esta noche está aprobado desde el viernes: la segunda etapa de Las Acacias, con su pool nuevo, generada y revisada como en el <a href="10-plantillas-y-fuente-de-verdad.html">capítulo 10</a>. Empieza por <code>BNG-NORTE-2</code>, el gemelo en espera. Además del pool, el cambio ajusta la lista de acceso de la red de gestión, la que dice desde qué direcciones se puede entrar al equipo. Si esa lista queda mal, la conexión de Noelia con el BNG se corta en el mismo instante en que el cambio se aplica, y para arreglarlo habría que ir a la central Norte con un cable de consola.</p><p>No va a hacer falta. Noelia no pega comandos: manda una transacción que el equipo valida antes de aplicar y que, si ella no la confirma en dos minutos, se deshace sola. Este capítulo explica las formas de hablarle a un BNG, de la más frágil a la más segura, y por qué la red de seguridad de esa noche existe.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en un cerrajero que cambia la cerradura de la puerta de un edificio de noche, con los vecinos adentro. El cerrajero prudente no tira la cerradura vieja: la deja colgada al lado, con un mecanismo de reloj. Instala la nueva y sale a probar su llave. Si en diez minutos no vuelve a apretar el botón de «la nueva funciona», el reloj vuelve a poner la cerradura vieja, y los vecinos pueden salir aunque el cerrajero se haya quedado afuera con una llave que no abre. Lo peor que puede pasar es perder diez minutos, nunca dejar el edificio cerrado.</p></div></section>
+<section><h2>La consola por programa: funciona, pero se rompe con cada versión</h2><div class="prose"><p>La forma más antigua de configurar un <b>BNG</b> (<i>Broadband Network Gateway</i>, puerta de enlace de banda ancha) desde un programa es la misma que usa una persona: abrir la <b>consola</b> (<i>command-line interface</i>, la interfaz de comandos del equipo) por <b>SSH</b> (<i>Secure Shell</i>, intérprete de comandos seguro), escribir comandos y leer lo que el equipo contesta. Hay bibliotecas públicas de Python que lo hacen cómodo, como <b>Netmiko</b>, que sabe cómo es el indicador de comandos de cientos de modelos y cuándo esperar a que el equipo termine de responder.</p><p>Funciona, y en muchos operadores es la única puerta para ciertos cambios. Pero tiene tres problemas que crecen con la cantidad de equipos:</p><ul><li><b>El texto está hecho para personas.</b> El equipo contesta con tablas alineadas con espacios y mensajes en prosa. El programa los lee con expresiones regulares, y cada versión nueva de software que mueve una columna o cambia una palabra rompe el programa en silencio. El <a href="https://aaramirez.github.io/gestores-de-olt/03-consola-y-screen-scraping.html" target="_blank" rel="noopener">curso Gestores de OLT</a> dedica un capítulo entero a ese oficio, que allí se llama <i>screen scraping</i>.</li><li><b>Cada línea se aplica al llegar.</b> Si el cambio tiene diez líneas y la séptima falla, las seis primeras ya están en el equipo. No hay «todo o nada»: el programa tiene que saber deshacer a mano lo que alcanzó a entrar.</li><li><b>No hay red de seguridad.</b> Si la quinta línea corta el acceso de gestión, las cinco siguientes nunca llegan, y nada vuelve atrás solo.</li></ul><p>Algunos fabricantes agregan sobre la consola un modo de <b>configuración por lotes</b> (<i>batch</i>) o un <code>commit</code> propio, que alivia el segundo problema. Pero sigue siendo texto, propio de cada marca, sin un modelo que diga qué es válido antes de mandarlo.</p></div></section>
+<section><h2>NETCONF: candidato, validar, confirmar y el commit que se deshace solo</h2><div class="prose"><p><b>NETCONF</b> (<i>Network Configuration Protocol</i>, protocolo de configuración de red), definido en la <b><a href="https://www.rfc-editor.org/rfc/rfc6241" target="_blank" rel="noopener">RFC 6241</a></b>, cambia la consola por mensajes con estructura. El capítulo <a href="https://aaramirez.github.io/gestores-de-olt/05-netconf-yang-y-apis.html" target="_blank" rel="noopener">«NETCONF, YANG y APIs» del curso Gestores de OLT</a> lo explica completo con una OLT; aquí va el resumen, en tres ideas, y después lo que más importa para un BNG.</p><ol class="steps"><li><span><b>Mensajes XML sobre SSH.</b> El programa abre SSH, pide el subsistema <code>netconf</code> (el puerto asignado es el 830, por la <a href="https://www.rfc-editor.org/rfc/rfc6242" target="_blank" rel="noopener">RFC 6242</a>) y desde ahí todo son <b>RPC</b> (<i>Remote Procedure Call</i>, llamada a procedimiento remoto) en <b>XML</b> (<i>Extensible Markup Language</i>, lenguaje de marcado extensible): el programa manda un <code>&lt;rpc&gt;</code> con una operación y el equipo contesta con un <code>&lt;rpc-reply&gt;</code> que trae <code>&lt;ok/&gt;</code>, los datos pedidos o un <code>&lt;rpc-error&gt;</code> que dice exactamente qué dato falló.</span></li><li><span><b>Almacenes separados.</b> El equipo tiene <code>running</code>, la configuración que usa ahora, y, si lo anuncia, <code>candidate</code>, un <b>borrador</b> donde se escribe sin que nada cambie. Las operaciones son pocas: <code>get-config</code> para leer, <code>edit-config</code> para escribir en un almacén, <code>validate</code> para revisar el borrador, <code>commit</code> para pasarlo a <code>running</code> de una vez, <code>discard-changes</code> para tirarlo y <code>lock</code> para que nadie más escriba mientras tanto.</span></li><li><span><b>Transacción.</b> Todo lo que está en el borrador entra junto en el <code>commit</code>, o no entra nada. Si el pool nuevo está bien pero la lista de acceso tiene un error, el <code>commit</code> falla y el pool tampoco llega a <code>running</code>.</span></li></ol><h3>El commit confirmado</h3><p>Lo que la consola no tiene, y lo que salvó la noche de Noelia, es el <b>commit confirmado</b> (<i>confirmed commit</i>), definido en la sección 8.4 de la <a href="https://www.rfc-editor.org/rfc/rfc6241" target="_blank" rel="noopener">RFC 6241</a>. Funciona como el reloj del cerrajero:</p><ol class="steps"><li><span>El programa manda <code>&lt;commit&gt;</code> con dos parámetros: <code>&lt;confirmed/&gt;</code> y <code>&lt;confirm-timeout&gt;</code> con los segundos de plazo. Si no dice plazo, la norma fija 600 segundos, diez minutos.</span></li><li><span>El equipo aplica el borrador a <code>running</code> <b>de verdad</b>: el cambio está activo y se puede probar. Pero guarda la configuración anterior y arranca el reloj.</span></li><li><span>El programa verifica lo que le importa: que sigue pudiendo conectarse, que las sesiones no cayeron, que <b>RADIUS</b> (<i>Remote Authentication Dial-In User Service</i>, servicio de autenticación remota de usuarios), el servidor que autoriza cada sesión, contesta.</span></li><li><span>Si todo está bien, manda un segundo <code>&lt;commit&gt;</code>, esta vez normal, <b>antes de que venza el plazo</b>. Ese es el botón de «la nueva funciona»: el cambio queda firme.</span></li><li><span>Si el plazo vence sin confirmación, o si la sesión NETCONF se cierra por cualquier motivo antes de confirmar, el equipo <b>vuelve solo</b> a la configuración anterior.</span></li></ol><p>Hay dos detalles finos. El primero es el parámetro <code>&lt;persist&gt;</code>: con él, la confirmación pendiente sobrevive al cierre de la sesión y se puede confirmar desde otra conexión, presentando el mismo identificador. Sin él, cortar la conexión deshace el cambio al instante. El segundo es <code>&lt;cancel-commit&gt;</code>, que deshace el cambio pendiente sin esperar al reloj, para cuando la verificación del paso 3 sale mal y no hace falta esperar.</p></div><figure class="fig fig-flujo" id="11-diagrama-1"><div class="lienzo"><svg viewBox="0 0 960 600" style="min-width:780px" role="img" aria-label="Flujo de un cambio con commit confirmado en BNG-NORTE-2: el BNG anuncia candidate, validate y confirmed-commit; el programa bloquea el borrador, escribe el cambio con edit-config y pide validate; manda un commit confirmado de 120 segundos, el BNG aplica el cambio y arranca su reloj; el programa verifica sesiones y RADIUS, confirma con un commit normal y libera el bloqueo; si la conexión se corta antes de confirmar, el BNG vuelve solo a la configuración anterior">
+  <defs>
+    <marker id="a111-fl-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+    <marker id="a111-fl-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-tra)"/></marker>
+    <marker id="a111-fl-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--warm)"/></marker>
+  </defs>
+  <rect x="60" y="14" width="220" height="54" rx="10" class="caja"/>
+  <text x="170" y="38" text-anchor="middle" class="t t-b">Programa de despliegue</text>
+  <text x="170" y="56" text-anchor="middle" class="t t-s t-m">Python con ncclient</text>
+  <rect x="440" y="14" width="220" height="54" rx="10" class="c-apl"/>
+  <text x="550" y="38" text-anchor="middle" class="t t-b t-mono">BNG-NORTE-2</text>
+  <text x="550" y="56" text-anchor="middle" class="t t-s">servidor NETCONF · puerto 830</text>
+  <line x1="170" y1="68" x2="170" y2="560" class="vida"/>
+  <line x1="550" y1="68" x2="550" y2="560" class="vida"/>
+
+  <line x1="170" y1="96" x2="548" y2="98" class="ln s-tra ln-d" style="stroke-width:2" marker-end="url(#a111-fl-tra)"/>
+  <text x="360" y="90" text-anchor="middle" class="t t-s k-tra">SSH y subsistema netconf</text>
+  <line x1="550" y1="132" x2="172" y2="134" class="ln s-apl" style="stroke-width:2" marker-end="url(#a111-fl-apl)"/>
+  <text x="196" y="126" class="t t-s">① <tspan class="t-mono t-b">hello</tspan>: candidate, validate, confirmed-commit:1.1</text>
+
+  <line x1="170" y1="178" x2="548" y2="180" class="ln s-apl" style="stroke-width:2" marker-end="url(#a111-fl-apl)"/>
+  <text x="182" y="172" class="t t-s">② <tspan class="t-mono t-b">lock</tspan> candidate</text>
+  <text x="540" y="196" text-anchor="end" class="t t-s t-mono t-m">ok</text>
+  <line x1="170" y1="218" x2="548" y2="220" class="ln s-apl" style="stroke-width:2.4" marker-end="url(#a111-fl-apl)"/>
+  <text x="182" y="212" class="t t-s">③ <tspan class="t-mono t-b">edit-config</tspan> candidate: pool nuevo + lista de acceso</text>
+  <text x="540" y="236" text-anchor="end" class="t t-s t-mono t-m">ok</text>
+  <line x1="170" y1="258" x2="548" y2="260" class="ln s-apl" style="stroke-width:2" marker-end="url(#a111-fl-apl)"/>
+  <text x="182" y="252" class="t t-s">④ <tspan class="t-mono t-b">validate</tspan> candidate</text>
+  <text x="540" y="276" text-anchor="end" class="t t-s t-mono t-m">ok</text>
+
+  <line x1="170" y1="312" x2="548" y2="314" class="ln s-apl" style="stroke-width:2.6" marker-end="url(#a111-fl-apl)"/>
+  <text x="182" y="306" class="t t-s">⑤ <tspan class="t-mono t-b">commit</tspan> confirmed, confirm-timeout 120</text>
+  <rect x="560" y="300" width="160" height="40" rx="7" class="caja" style="stroke:var(--warm)"/>
+  <text x="640" y="317" text-anchor="middle" class="t t-s t-b">running = nuevo</text>
+  <text x="640" y="332" text-anchor="middle" class="t t-s" style="fill:var(--warm)">reloj: 120 s ⏱</text>
+  <rect x="40" y="350" width="250" height="40" rx="7" class="caja"/>
+  <text x="165" y="367" text-anchor="middle" class="t t-s t-b">⑥ verifica: sigo conectado,</text>
+  <text x="165" y="382" text-anchor="middle" class="t t-s">sesiones en pie, RADIUS contesta</text>
+
+  <line x1="170" y1="436" x2="548" y2="438" class="ln s-apl" style="stroke-width:2.6" marker-end="url(#a111-fl-apl)"/>
+  <text x="182" y="430" class="t t-s">⑦ <tspan class="t-mono t-b">commit</tspan> (confirma antes del plazo)</text>
+  <text x="540" y="454" text-anchor="end" class="t t-s t-mono t-m">ok · el cambio queda firme</text>
+  <line x1="170" y1="486" x2="548" y2="488" class="ln s-apl" style="stroke-width:2" marker-end="url(#a111-fl-apl)"/>
+  <text x="182" y="480" class="t t-s">⑧ <tspan class="t-mono t-b">unlock</tspan> y cierre de sesión</text>
+
+  <rect x="680" y="370" width="268" height="118" rx="10" class="caja" style="stroke:var(--warm);stroke-width:1.6;stroke-dasharray:6 4"/>
+  <text x="694" y="392" class="t t-s t-b" style="fill:var(--warm)">El otro camino</text>
+  <text x="694" y="412" class="t t-s">Si la conexión se corta entre ⑤ y ⑦,</text>
+  <text x="694" y="428" class="t t-s">o vencen los 120 s sin ⑦,</text>
+  <text x="694" y="444" class="t t-s">el BNG vuelve solo a la configuración</text>
+  <text x="694" y="460" class="t t-s">anterior. Con <tspan class="t-mono">persist</tspan>, el corte no</text>
+  <text x="694" y="476" class="t t-s">cuenta: solo el reloj.</text>
+  <path d="M640 340 C660 356, 690 360, 720 370" class="ln" style="stroke:var(--warm);stroke-width:1.6" marker-end="url(#a111-fl-w)"/>
+
+  <g class="t t-xs t-b">
+    <path d="M790 116v24" class="ln s-tra" style="stroke-width:3"/><text x="802" y="126" class="k-tra">SALUDO</text>
+    <path d="M790 170v100" class="ln s-apl" style="stroke-width:3"/><text x="802" y="214" class="k-apl">BORRADOR</text><text x="802" y="228" class="t-m">nada cambió todavía</text>
+    <path d="M790 296v50" class="ln" style="stroke:var(--warm);stroke-width:3"/><text x="802" y="318" style="fill:var(--warm)">A PRUEBA</text><text x="802" y="332" class="t-m">activo, con reloj</text>
+    <path d="M790 500v50" class="ln s-apl" style="stroke-width:3"/><text x="802" y="520" class="k-apl">FIRME</text><text x="802" y="534" class="t-m">tras confirmar</text>
+  </g>
+  <text x="480" y="586" text-anchor="middle" class="t t-s t-m">Cada paso del programa espera el «ok» del BNG antes de seguir. Si un paso devuelve rpc-error, el programa tira el borrador y nada llega a running.</text>
+</svg></div><figcaption><b>Un cambio con commit confirmado en <code>BNG-NORTE-2</code>.</b> Dos participantes: el programa de despliegue, que usa la biblioteca ncclient, y <code>BNG-NORTE-2</code>; el tiempo corre hacia abajo. En el saludo (①), el BNG anuncia sus capacidades: <code>candidate</code>, <code>validate</code> y <code>confirmed-commit:1.1</code>. En el trabajo (② a ④), el programa bloquea el borrador, escribe el pool nuevo y la lista de acceso con <code>edit-config</code> y pide <code>validate</code>; cada paso vuelve con <code>&lt;ok/&gt;</code>. En la prueba (⑤ y ⑥), manda el commit confirmado con 120 segundos de plazo, el BNG aplica el cambio y arranca su reloj, y el programa verifica sesiones y RADIUS. En el cierre (⑦ y ⑧), confirma con un <code>commit</code> normal y libera el bloqueo. A la derecha, en naranja, el otro camino: si la conexión se corta entre ⑤ y ⑦, el BNG vuelve solo a la configuración anterior.</figcaption></figure><div class="prose"><p>Fíjate en lo que cambia para el diseño del programa de despliegue. La verificación del paso ⑥ ya no es opcional: es lo que decide si se confirma. Y el plazo tiene que ser lo bastante largo para verificar con calma, pero no tanto que, si algo sale mal, el equipo pase diez minutos con una configuración rota. Fibra Ejemplo usa 120 segundos para los BNG.</p></div><div class="lab" id="11-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Transacción con red de seguridad</h3></div><p class="hint">Elige el cambio (subir el perfil <code>PLAN-500</code> o tocar la lista de acceso de gestión) y el plazo de confirmación, y recorre la transacción paso a paso: conectar, editar el borrador, commit confirmado. Después corta la conexión antes de confirmar y mira cómo el BNG vuelve solo a la configuración anterior. Prueba también con <code>persist</code> y con un commit normal, sin red de seguridad, y compara.</p><style>
+[id="11-lab-1"] .a11a-ops{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px 18px;font:500 .86rem var(--f-display)}
+[id="11-lab-1"] .a11a-ops fieldset{border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:0;display:grid;gap:4px}
+[id="11-lab-1"] .a11a-ops legend{font-weight:600;padding:0 4px}
+[id="11-lab-1"] .a11a-ops label{display:flex;gap:6px;align-items:center}
+[id="11-lab-1"] .a11a-est{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px}
+[id="11-lab-1"] .a11a-caja{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--paper);font:12px/1.5 var(--f-mono);min-width:0}
+[id="11-lab-1"] .a11a-caja b{display:block;font:600 12px var(--f-display);margin-bottom:4px;color:var(--ink)}
+[id="11-lab-1"] .a11a-caja .nuevo{color:var(--accent);font-weight:700}
+[id="11-lab-1"] .a11a-caja .mal{color:var(--warm);font-weight:700}
+[id="11-lab-1"] .a11a-caja .bien{color:var(--good);font-weight:700}
+[id="11-lab-1"] .a11a-reloj{height:10px;border-radius:5px;background:var(--grid);overflow:hidden;margin-top:6px}
+[id="11-lab-1"] .a11a-reloj i{display:block;height:100%;background:var(--warm);width:0}
+[id="11-lab-1"] .a11a-log{margin:0;max-height:180px;overflow:auto;font:12px/1.5 var(--f-mono);background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:8px 10px;white-space:pre-wrap}
+[id="11-lab-1"] .btns button:disabled{opacity:.45;cursor:not-allowed}
+</style>
+<div class="a11a-ops">
+  <fieldset><legend>El cambio</legend>
+    <label><input type="radio" name="a11a-c" value="perfil" checked> Subir <code>PLAN-500</code> a 600 Mbps</label>
+    <label><input type="radio" name="a11a-c" value="acl"> Lista de acceso de gestión (con un error que te deja afuera)</label>
+  </fieldset>
+  <div style="display:grid;gap:8px">
+    <label class="ctl">Plazo de confirmación <output id="a11a-tv">120 s</output><input type="range" id="a11a-t" min="30" max="600" step="30" value="120" aria-label="Plazo de confirmación en segundos"></label>
+    <label><input type="checkbox" id="a11a-per"> Commit persistente (<code>persist</code>)</label>
+  </div>
+</div>
+<div class="btns">
+  <button type="button" id="a11a-b1">1. Conectar y bloquear</button>
+  <button type="button" id="a11a-b2">2. Editar el borrador</button>
+  <button type="button" id="a11a-b3">3. Commit confirmado</button>
+  <button type="button" id="a11a-b3n">3′. Commit normal</button>
+  <button type="button" id="a11a-b4">4. Confirmar</button>
+  <button type="button" id="a11a-cut">Cortar la conexión</button>
+  <button type="button" id="a11a-salto">Adelantar el reloj 30 s</button>
+  <button type="button" id="a11a-rei">Reiniciar</button>
+</div>
+<div class="a11a-est">
+  <div class="a11a-caja" id="a11a-run"></div>
+  <div class="a11a-caja" id="a11a-cand"></div>
+  <div class="a11a-caja" id="a11a-ses"></div>
+</div>
+<div class="readout texto" id="a11a-out" aria-live="polite"></div>
+<pre class="a11a-log" id="a11a-log" aria-label="Registro de la sesión NETCONF"></pre>
+<p class="hint">El BNG es <code>BNG-NORTE-2</code>, simulado en la página. El reloj del BNG corre solo, diez veces más rápido que el real; también puedes adelantarlo.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Encuentra el commit confirmado en el modelo de NETCONF</h3></div><p>El propio protocolo NETCONF tiene un modelo YANG publicado, <code>ietf-netconf</code>, donde están sus operaciones y sus parámetros. Vas a descargarlo del repositorio público de modelos y buscar el commit confirmado. Solo se lee un archivo público.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -s -o ietf-netconf.yang https://raw.githubusercontent.com/YangModels/yang/main/standard/ietf/RFC/ietf-netconf@2011-06-01.yang</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>Select-String -Path ietf-netconf.yang -Pattern "feature confirmed-commit" -Context 0,8</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>Select-String -Path ietf-netconf.yang -Pattern "leaf confirm-timeout" -Context 0,12</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>Select-String -Path ietf-netconf.yang -Pattern "rpc cancel-commit" -Context 0,6</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -s -o ietf-netconf.yang https://raw.githubusercontent.com/YangModels/yang/main/standard/ietf/RFC/ietf-netconf@2011-06-01.yang</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>grep -A8 "feature confirmed-commit" ietf-netconf.yang</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>grep -A12 "leaf confirm-timeout" ietf-netconf.yang</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>grep -A6 "rpc cancel-commit" ietf-netconf.yang</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la primera salida, mira de qué otra capacidad depende <code>confirmed-commit</code> (la línea <code>if-feature</code>).</span></li><li><span>En la segunda, anota el tipo, las unidades, el rango y el valor por defecto de <code>confirm-timeout</code>.</span></li><li><span>En la tercera, lee para qué sirve <code>cancel-commit</code> y qué parámetro opcional lleva.</span></li></ol><p><b>Qué observar:</b> el commit confirmado depende de <code>candidate</code>: sin borrador no hay nada que aplicar a prueba. <code>confirm-timeout</code> es un <code>uint32</code> en segundos, con rango desde 1 y un valor por defecto de 600, los diez minutos de la norma. Es un buen primer contacto con YANG: el modelo dice, en un formato que una máquina puede leer, exactamente qué acepta el protocolo y con qué límites, que es lo que la próxima sección aplica a la configuración del BNG. Al terminar, puedes borrar el archivo descargado.</p></div></section>
+<section><h2>YANG: el modelo que dice qué se puede configurar</h2><div class="prose"><p>Si NETCONF es la ventanilla, <b>YANG</b> (<i>Yet Another Next Generation</i>, «otra nueva generación más»), definido en la <b><a href="https://www.rfc-editor.org/rfc/rfc7950" target="_blank" rel="noopener">RFC 7950</a></b>, es el formulario. Es un lenguaje para describir el árbol de configuración de un equipo: qué contenedores hay, qué listas, qué hojas, de qué tipo es cada una y qué reglas cumplen. El <a href="https://aaramirez.github.io/gestores-de-olt/05-netconf-yang-y-apis.html" target="_blank" rel="noopener">curso Gestores de OLT</a> explica sus piezas (<code>container</code>, <code>list</code>, <code>leaf</code>, <code>typedef</code>) con el modelo de una OLT; aquí se ve lo que aporta en un BNG.</p><p>Este es un pedazo del modelo YANG del proyecto del curso, <code>config_bng/yang/ejemplo-bng.yang</code>. Es un modelo propio y simplificado, ni de OpenConfig ni de un fabricante, pero escrito con las mismas reglas de la <a href="https://www.rfc-editor.org/rfc/rfc7950" target="_blank" rel="noopener">RFC 7950</a>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">module ejemplo-bng {</span>
+<span class="ln">  yang-version 1.1;</span>
+<span class="ln">  namespace "urn:ejemplo:automatizacion-del-bng:bng";</span>
+<span class="ln">  prefix ebng;</span>
+<span class="ln"></span>
+<span class="ln">  typedef nombre-corto {</span>
+<span class="ln">    type string {</span>
+<span class="ln">      length "1..32";</span>
+<span class="ln">      pattern "[A-Z0-9][A-Z0-9-]*";</span>
+<span class="ln">    }</span>
+<span class="ln">  }</span>
+<span class="ln">  typedef kbps {</span>
+<span class="ln">    type uint32 { range "64..10000000"; }</span>
+<span class="ln">    units "kbit/s";</span>
+<span class="ln">  }</span>
+<span class="ln">  container bng {</span>
+<span class="ln">    list perfil {</span>
+<span class="ln">      key nombre;</span>
+<span class="ln">      leaf nombre      { type nombre-corto; }</span>
+<span class="ln">      leaf bajada-kbps { type kbps; mandatory true; }</span>
+<span class="ln">      leaf subida-kbps { type kbps; mandatory true; }</span>
+<span class="ln">      leaf portal      { type boolean; default false; }</span>
+<span class="ln">    }</span>
+<span class="ln">  }</span>
+<span class="ln">}</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 25 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Cada línea es una regla que el equipo hace cumplir: el nombre tiene entre 1 y 32 caracteres, solo mayúsculas, números y guiones (<code>length</code> y <code>pattern</code>, en un tipo propio, <code>typedef</code>, que el modelo reutiliza para pools y perfiles); la bajada y la subida están entre 64 kbps y 10 Gbps (<code>range</code>) y son obligatorias (<code>mandatory</code>); <code>portal</code> es verdadero o falso, y si falta vale falso (<code>default</code>). Los modelos de los fabricantes suelen agregar reglas que miran varias hojas a la vez con <code>must</code>, una condición escrita en <b>XPath</b> (<i>XML Path Language</i>, el lenguaje para señalar partes de un documento XML): por ejemplo, <code>must ". &lt;= ../bajada-kbps"</code> en la subida. Un perfil de 50 Gbps, un nombre en minúsculas o un perfil sin subida no llegan nunca a <code>running</code>: el equipo contesta con un <code>&lt;rpc-error&gt;</code> que dice qué hoja falló y por qué.</p><h3>Validar antes de tocar el equipo</h3><p>La parte más útil para el software es que el modelo es un <b>archivo público</b>. El fabricante lo publica (en su sitio o en el repositorio público <code>YangModels/yang</code>) y el programa de despliegue puede validar los datos <b>en su propia máquina</b>, sin conectarse a ningún BNG. Herramientas públicas como <code>pyang</code> (que lee modelos y dibuja su árbol) o <code>yangson</code> y <code>libyang</code> (que validan datos contra un modelo) hacen ese trabajo. En el proyecto del curso, <code>python -m config_bng arbol</code> dibuja el árbol del modelo y <code>python -m config_bng validar</code> revisa los datos contra él, y el BNG simulado aplica las mismas reglas en cada <code>edit-config</code>. En la tubería del <a href="12-desplegar-sin-cortar.html">capítulo 12</a>, esa validación corre en cada solicitud de cambio, mucho antes de la ventana de mantenimiento.</p></div><figure class="fig fig-esquema" id="11-diagrama-2"><div class="lienzo"><svg viewBox="0 0 960 420" style="min-width:760px" role="img" aria-label="A la izquierda, la rama de perfiles del módulo YANG ejemplo-bng como la dibuja pyang: el contenedor bng, la lista perfil con llave nombre y las hojas bajada-kbps, subida-kbps y portal con sus tipos. A la derecha, un perfil con bajada de 50 000 000 kbps se detiene primero en la validación local de la integración continua y, si se mandara igual, en el edit-config del BNG con un rpc-error invalid-value; running nunca lo ve. Abajo, la consola, que puede aceptarlo como texto y fallar al aplicarse">
+  <defs>
+    <marker id="a112-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--muted)"/></marker>
+    <marker id="a112-fl-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--warm)"/></marker>
+  </defs>
+  <rect x="10" y="20" width="400" height="250" rx="10" class="caja"/>
+  <text x="26" y="44" class="t t-s t-b">python -m config_bng arbol (un fragmento)</text>
+  <g class="t t-s t-mono">
+    <text x="26" y="74">module: ejemplo-bng</text>
+    <text x="40" y="98">+--rw bng</text>
+    <text x="64" y="122">+--rw perfil* [nombre]</text>
+    <text x="88" y="146">+--rw nombre        string</text>
+    <text x="88" y="170"><tspan style="fill:var(--warm);font-weight:700">+--rw bajada-kbps   uint32</tspan></text>
+    <text x="88" y="194">+--rw subida-kbps   uint32</text>
+    <text x="88" y="218">+--rw portal?       boolean</text>
+  </g>
+  <text x="26" y="250" class="t t-s t-m">bajada-kbps: 64..10 000 000 · obligatoria</text>
+
+  <rect x="460" y="20" width="230" height="56" rx="9" class="c-red"/>
+  <text x="575" y="44" text-anchor="middle" class="t t-s t-b">Datos del repositorio</text>
+  <text x="575" y="62" text-anchor="middle" class="t t-s t-mono">bajada-kbps: 50000000</text>
+  <path d="M575 76 V104" class="ln" style="stroke-width:1.8" marker-end="url(#a112-fl)"/>
+  <rect x="460" y="106" width="230" height="56" rx="9" class="caja" style="stroke:var(--warm);stroke-width:2"/>
+  <text x="575" y="128" text-anchor="middle" class="t t-s t-b">① Validación local (CI)</text>
+  <text x="575" y="146" text-anchor="middle" class="t t-s" style="fill:var(--warm)">se detiene aquí: fuera de rango</text>
+  <path d="M575 162 V190" class="ln ln-d" style="stroke-width:1.8" marker-end="url(#a112-fl)"/>
+  <text x="586" y="182" class="t t-s t-m">si alguien lo manda igual</text>
+  <rect x="460" y="192" width="230" height="56" rx="9" class="caja" style="stroke:var(--warm);stroke-width:2"/>
+  <text x="575" y="214" text-anchor="middle" class="t t-s t-b">② edit-config en el BNG</text>
+  <text x="575" y="232" text-anchor="middle" class="t t-s t-mono" style="fill:var(--warm)">rpc-error invalid-value</text>
+  <path d="M690 220 H736" class="ln ln-d" style="stroke:var(--warm);stroke-width:1.8" marker-end="url(#a112-fl-w)"/>
+  <rect x="738" y="192" width="212" height="56" rx="9" class="caja"/>
+  <text x="844" y="214" text-anchor="middle" class="t t-s t-b">running</text>
+  <text x="844" y="232" text-anchor="middle" class="t t-s t-m">nunca lo ve</text>
+  <rect x="738" y="20" width="212" height="150" rx="9" class="caja"/>
+  <text x="752" y="42" class="t t-s t-b">El error dice dónde:</text>
+  <g class="t t-s t-mono">
+    <text x="752" y="64">error-tag:</text>
+    <text x="764" y="80">invalid-value</text>
+    <text x="752" y="100">error-path:</text>
+    <text x="764" y="116">/bng/perfil</text>
+    <text x="764" y="132">[nombre='PLAN-500']/</text>
+    <text x="764" y="148">bajada-kbps</text>
+  </g>
+
+  <rect x="10" y="300" width="940" height="100" rx="10" class="caja" style="opacity:.75"/>
+  <text x="26" y="324" class="t t-s t-b t-m">Por la consola, sin modelo</text>
+  <text x="26" y="348" class="t t-s t-mono t-m">subscriber-profile PLAN-500 / rate-limit downstream 50000000 upstream 250000</text>
+  <text x="26" y="372" class="t t-s t-m">El equipo puede aceptar la línea y fallar recién al aplicarla, devolver un mensaje en prosa que el programa no entiende</text>
+  <text x="26" y="390" class="t t-s t-m">o recortar el valor al máximo sin avisar. En los tres casos, el problema aparece en la ventana de mantenimiento.</text>
+</svg></div><figcaption><b>El árbol del modelo y dónde se detiene un dato malo.</b> A la izquierda, la rama de perfiles del módulo <code>ejemplo-bng</code>, como la dibujan <code>pyang -f tree</code> o <code>python -m config_bng arbol</code>: el contenedor <code>bng</code>, la lista <code>perfil</code> con su llave <code>nombre</code> y las hojas <code>bajada-kbps</code>, <code>subida-kbps</code> y <code>portal</code>, cada una con su tipo. A la derecha, el camino de un perfil con la bajada en 50 000 000 kbps: la validación local con el mismo modelo lo detiene en la integración continua (primera barrera); si alguien lo mandara igual, el BNG lo rechaza en el <code>edit-config</code> con un <code>rpc-error</code> <code>invalid-value</code> y la ruta de la hoja (segunda barrera); <code>running</code> nunca lo ve. Abajo, en gris, la consola: el mismo valor puede pasar como texto y fallar recién al aplicarse, o recortarse sin aviso.</figcaption></figure><div class="prose"><p>Prueba las reglas del modelo con un perfil escrito por ti.</p></div><div class="lab" id="11-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Valida contra el modelo</h3></div><p class="hint">Escribe un perfil de velocidad: nombre, bajada, subida y si es de portal. Mira cómo lo valida el modelo YANG del curso, en tu máquina y sin tocar el equipo: qué regla se cumple, cuál falla y qué error devolvería el BNG. Usa los ejemplos rápidos para provocar un valor fuera de rango, un nombre que no cumple el patrón, un dato que falta, texto donde va un número y, con la regla <code>must</code> que traen los modelos de fabricante, una subida mayor que la bajada.</p><style>
+[id="11-lab-2"] .a11b-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:10px 14px;font:500 .86rem var(--f-display)}
+[id="11-lab-2"] .a11b-form label{display:grid;gap:4px}
+[id="11-lab-2"] .a11b-form input{font:500 .9rem var(--f-mono);padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);min-width:0}
+[id="11-lab-2"] .a11b-form input.mal{border-color:var(--warm);background:var(--warm-soft)}
+[id="11-lab-2"] .a11b-chk{display:flex;gap:6px;align-items:center;font:500 .86rem var(--f-display)}
+[id="11-lab-2"] .a11b-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+[id="11-lab-2"] .a11b-yang,[id="11-lab-2"] .a11b-res{margin:0;font:12px/1.5 var(--f-mono);background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:8px 0;overflow-x:auto;font-variant-ligatures:none}
+[id="11-lab-2"] .a11b-yang span{display:block;padding:0 10px;white-space:pre}
+[id="11-lab-2"] .a11b-res span{display:block;white-space:pre-wrap;overflow-wrap:anywhere;padding:0 10px 0 22px;text-indent:-12px}
+[id="11-lab-2"] .a11b-yang .ok{background:var(--good-soft)}
+[id="11-lab-2"] .a11b-yang .falla{background:var(--warm-soft);color:var(--warm);font-weight:700}
+[id="11-lab-2"] .a11b-yang .apag{opacity:.4}
+[id="11-lab-2"] .a11b-res .t{font-family:var(--f-display);font-weight:600;color:var(--ink)}
+[id="11-lab-2"] .a11b-res .e{color:var(--warm)}
+[id="11-lab-2"] .a11b-res .g{color:var(--good)}
+</style>
+<div class="btns" role="group" aria-label="Ejemplos rápidos">
+  <button type="button" data-p="ok">Perfil correcto</button>
+  <button type="button" data-p="rango">Fuera de rango</button>
+  <button type="button" data-p="patron">Nombre en minúsculas</button>
+  <button type="button" data-p="falta">Falta la subida</button>
+  <button type="button" data-p="texto">«500M» en lugar de un número</button>
+  <button type="button" data-p="bool">portal: «sí»</button>
+  <button type="button" data-p="must">Subida mayor que bajada</button>
+</div>
+<div class="a11b-form">
+  <label>nombre<input type="text" id="a11b-n" value="PLAN-500" aria-label="Nombre del perfil"></label>
+  <label>bajada-kbps<input type="text" id="a11b-b" value="500000" inputmode="numeric" aria-label="Bajada en kbps"></label>
+  <label>subida-kbps<input type="text" id="a11b-s" value="250000" inputmode="numeric" aria-label="Subida en kbps"></label>
+  <label>portal (opcional)<input type="text" id="a11b-p" value="false" aria-label="Portal: true o false"></label>
+</div>
+<label class="a11b-chk"><input type="checkbox" id="a11b-must"> Agregar la regla <code>must</code> de un modelo de fabricante: la subida no puede superar a la bajada</label>
+<div class="a11b-cols">
+  <pre class="a11b-yang" id="a11b-yang" aria-label="Modelo YANG con la regla que se evalúa resaltada"></pre>
+  <pre class="a11b-res" id="a11b-res" aria-live="polite"></pre>
+</div>
+<div class="readout texto" id="a11b-out" aria-live="polite"></div>
+<p class="hint">El modelo es el del proyecto del curso, <code>config_bng/yang/ejemplo-bng.yang</code> (la regla <code>must</code> es un agregado opcional del laboratorio). La validación corre en tu navegador, como la haría <code>python -m config_bng validar</code>, <code>yangson</code> o <code>libyang</code> en la integración continua: no se abre ninguna conexión al BNG.</p></div></section>
+<section><h2>Modelos del fabricante y OpenConfig</h2><div class="prose"><p>Si todos los BNG hablaran el mismo YANG, el programa de despliegue no necesitaría una plantilla por marca. Ese es el sueño de <b>OpenConfig</b>, un grupo de operadores de red, en su mayoría grandes empresas de Internet y de nube, que publica modelos YANG comunes, <b>neutrales respecto del fabricante</b> (<i>vendor-neutral</i>), en un repositorio público. Y para buena parte del equipo, el sueño se cumplió: OpenConfig tiene modelos maduros y muy implementados para las interfaces, el enrutamiento hacia el core, la información del sistema y hasta los servidores <b>AAA</b> (<i>Authentication, Authorization and Accounting</i>, autenticación, autorización y contabilidad) del propio equipo, que es donde se configura RADIUS para entrar a la consola.</p><p>Pero lo propio de un BNG, lo que lo hace un BNG, casi nunca está ahí: los pools de suscriptores, los perfiles de servicio que nombra RADIUS, las colas por cliente, el CGNAT, la redundancia de sesiones. Cada fabricante lo modela a su manera, en sus propios módulos, y cambia esos módulos entre versiones. El Broadband Forum trabaja en modelos para el BNG desagregado (su arquitectura TR-459), pero en los equipos que se compran hoy, la regla práctica es esta:</p><div class="tbl"><table><thead><tr><th>Parte de la configuración</th><th>Modelo habitual</th></tr></thead><tbody><tr><td>Interfaces, VLAN, direcciones del equipo</td><td>OpenConfig o IETF</td></tr><tr><td>Enrutamiento hacia el core</td><td>OpenConfig</td></tr><tr><td>Usuarios y RADIUS para entrar al equipo</td><td>OpenConfig (con extensiones)</td></tr><tr><td>Pools, perfiles de servicio, colas por cliente</td><td><b>del fabricante</b></td></tr><tr><td>CGNAT y sus registros</td><td><b>del fabricante</b></td></tr><tr><td>Redundancia de sesiones entre gemelos</td><td><b>del fabricante</b></td></tr></tbody></table></div><p>La consecuencia para el software es la misma que en RADIUS y en las plantillas: <b>una capa de traducción</b>. Los datos del repositorio describen pools y perfiles una sola vez; un módulo por marca los convierte en el XML del modelo de ese fabricante (o, si el equipo solo tiene consola, en texto). El resto del sistema no sabe de marcas. Y cada versión nueva de software del BNG se prueba contra el modelo nuevo antes de llegar a producción, porque un módulo del fabricante que cambió de nombre una hoja rompe la traducción igual que una columna movida rompía la consola, con una diferencia: aquí el error es explícito.</p></div></section>
+<section><h2>gNMI: leer y escribir por el mismo canal que la telemetría</h2><div class="prose"><p>La tercera puerta es <b>gNMI</b> (<i>gRPC Network Management Interface</i>, interfaz de gestión de red sobre gRPC), una especificación pública de OpenConfig. Usa <b>gRPC</b> (<i>gRPC Remote Procedure Calls</i>, un sistema de llamadas remotas creado por Google), que viaja sobre <b>HTTP/2</b> (<i>Hypertext Transfer Protocol 2</i>, la segunda versión del protocolo de la web) cifrado con <b>TLS</b> (<i>Transport Layer Security</i>, seguridad de la capa de transporte), y los mismos modelos YANG, escritos en <b>JSON</b> (<i>JavaScript Object Notation</i>, notación de objetos de JavaScript, el formato de llaves y comillas de casi todas las APIs web) en lugar de XML. La <b>IANA</b> (<i>Internet Assigned Numbers Authority</i>, autoridad de números asignados de Internet) le registró el puerto 9339. Tiene solo cuatro operaciones:</p><ul><li><b>Capabilities</b>: qué modelos y qué codificaciones soporta el equipo.</li><li><b>Get</b>: leer una rama del árbol, por ejemplo <code>/interfaces/interface[name=eth1]/state</code>.</li><li><b>Set</b>: escribir. Un solo pedido puede llevar borrados (<code>delete</code>), reemplazos (<code>replace</code>) y actualizaciones (<code>update</code>), y la especificación exige que se apliquen como una <b>transacción</b>: todos o ninguno.</li><li><b>Subscribe</b>: pedir que el equipo mande datos solos, cada cierto tiempo (<i>sample</i>) o cada vez que cambian (<i>on change</i>). Es la <b>telemetría por suscripción</b> (<i>streaming telemetry</i>) con que los sistemas de monitoreo modernos leen contadores, y es tema del <a href="https://aaramirez.github.io/nms/temario.html" target="_blank" rel="noopener">curso NMS</a>.</li></ul><p>La ventaja de gNMI es esa última: <b>un solo canal</b> para configurar y para observar. El programa que aplica un cambio puede quedarse suscrito a los contadores de sesiones del BNG y ver, en segundos, si cayeron después del <code>Set</code>. La desventaja, para un BNG, es doble. Primero, gNMI no tiene almacén candidato: cada <code>Set</code> va directo a la configuración activa. Una extensión publicada en 2023 agrega un <b>commit confirmado</b> para gNMI, con la misma idea que el de NETCONF, pero todavía no está en todos los equipos. Segundo, el soporte de gNMI para lo propio del BNG (pools, perfiles) depende de que el fabricante haya publicado esos modelos, y muchas veces solo los publica para NETCONF.</p></div><figure class="fig fig-comparacion" id="11-diagrama-3"><div class="lienzo"><svg viewBox="0 0 960 440" style="min-width:760px" role="img" aria-label="Comparación de tres puertas hacia el BNG: la consola por SSH, NETCONF con YANG y gNMI, en siete filas: qué viaja, validación contra un modelo, transacción, borrador, vuelta atrás automática, telemetría y qué tan común es para pools y perfiles del BNG">
+  <defs>
+    <style>
+      .a113-ok{fill:var(--good-soft);stroke:var(--good);stroke-width:1}
+      .a113-no{fill:var(--warm-soft);stroke:var(--warm);stroke-width:1}
+      .a113-me{fill:var(--card);stroke:var(--line);stroke-width:1}
+    </style>
+  </defs>
+  <rect x="250" y="16" width="226" height="48" rx="8" class="caja"/>
+  <text x="363" y="36" text-anchor="middle" class="t t-b">Consola por SSH</text>
+  <text x="363" y="54" text-anchor="middle" class="t t-s t-m">con Netmiko u otra</text>
+  <rect x="488" y="16" width="226" height="48" rx="8" class="c-apl"/>
+  <text x="601" y="36" text-anchor="middle" class="t t-b">NETCONF + YANG</text>
+  <text x="601" y="54" text-anchor="middle" class="t t-s">RFC 6241 y 7950</text>
+  <rect x="726" y="16" width="226" height="48" rx="8" class="c-red"/>
+  <text x="839" y="36" text-anchor="middle" class="t t-b">gNMI</text>
+  <text x="839" y="54" text-anchor="middle" class="t t-s">OpenConfig, gRPC</text>
+
+  <g class="t t-s">
+    <text x="12" y="98" class="t-b">Qué viaja</text>
+    <rect x="250" y="78" width="226" height="40" rx="6" class="a113-no"/><text x="363" y="102" text-anchor="middle">texto para personas</text>
+    <rect x="488" y="78" width="226" height="40" rx="6" class="a113-ok"/><text x="601" y="102" text-anchor="middle">XML según el modelo</text>
+    <rect x="726" y="78" width="226" height="40" rx="6" class="a113-ok"/><text x="839" y="102" text-anchor="middle">JSON según el modelo</text>
+
+    <text x="12" y="146" class="t-b">Valida antes de aplicar</text>
+    <rect x="250" y="126" width="226" height="40" rx="6" class="a113-no"/><text x="363" y="150" text-anchor="middle">no hay modelo</text>
+    <rect x="488" y="126" width="226" height="40" rx="6" class="a113-ok"/><text x="601" y="150" text-anchor="middle">sí, y también en tu máquina</text>
+    <rect x="726" y="126" width="226" height="40" rx="6" class="a113-ok"/><text x="839" y="150" text-anchor="middle">sí, contra el modelo</text>
+
+    <text x="12" y="194" class="t-b">Transacción</text>
+    <rect x="250" y="174" width="226" height="40" rx="6" class="a113-no"/><text x="363" y="198" text-anchor="middle">línea por línea</text>
+    <rect x="488" y="174" width="226" height="40" rx="6" class="a113-ok"/><text x="601" y="198" text-anchor="middle">commit: todo o nada</text>
+    <rect x="726" y="174" width="226" height="40" rx="6" class="a113-ok"/><text x="839" y="198" text-anchor="middle">cada Set: todo o nada</text>
+
+    <text x="12" y="242" class="t-b">Borrador</text>
+    <rect x="250" y="222" width="226" height="40" rx="6" class="a113-no"/><text x="363" y="246" text-anchor="middle">no (algunas marcas, propio)</text>
+    <rect x="488" y="222" width="226" height="40" rx="6" class="a113-ok"/><text x="601" y="246" text-anchor="middle">candidate</text>
+    <rect x="726" y="222" width="226" height="40" rx="6" class="a113-no"/><text x="839" y="246" text-anchor="middle">no: va directo a la activa</text>
+
+    <text x="12" y="290" class="t-b">Vuelta atrás automática</text>
+    <rect x="250" y="270" width="226" height="40" rx="6" class="a113-no"/><text x="363" y="294" text-anchor="middle">no</text>
+    <rect x="488" y="270" width="226" height="40" rx="6" class="a113-ok"/><text x="601" y="294" text-anchor="middle">commit confirmado</text>
+    <rect x="726" y="270" width="226" height="40" rx="6" class="a113-me"/><text x="839" y="294" text-anchor="middle">extensión de 2023, poco soportada</text>
+
+    <text x="12" y="338" class="t-b">Telemetría</text>
+    <rect x="250" y="318" width="226" height="40" rx="6" class="a113-no"/><text x="363" y="342" text-anchor="middle">leer pantallas a mano</text>
+    <rect x="488" y="318" width="226" height="40" rx="6" class="a113-me"/><text x="601" y="342" text-anchor="middle">notificaciones, poco usadas</text>
+    <rect x="726" y="318" width="226" height="40" rx="6" class="a113-ok"/><text x="839" y="342" text-anchor="middle">Subscribe: su punto fuerte</text>
+
+    <text x="12" y="386" class="t-b">Pools y perfiles del BNG</text>
+    <rect x="250" y="366" width="226" height="40" rx="6" class="a113-ok"/><text x="363" y="390" text-anchor="middle">casi siempre se puede</text>
+    <rect x="488" y="366" width="226" height="40" rx="6" class="a113-me"/><text x="601" y="390" text-anchor="middle">con el modelo del fabricante</text>
+    <rect x="726" y="366" width="226" height="40" rx="6" class="a113-no"/><text x="839" y="390" text-anchor="middle">pocos fabricantes lo publican</text>
+  </g>
+  <text x="480" y="430" text-anchor="middle" class="t t-s t-m">Verde: ventaja para el software. Naranja: trabajo extra o riesgo. Blanco: depende del equipo.</text>
+</svg></div><figcaption><b>Tres puertas hacia el mismo BNG.</b> Tres columnas: la consola por SSH, NETCONF con YANG y gNMI. Cada fila responde una pregunta: qué viaja (texto, XML con modelo, JSON con modelo sobre gRPC), si el equipo valida contra un modelo antes de aplicar, si hay transacción, si hay borrador, si hay vuelta atrás automática, si sirve para la telemetría y qué tan común es para lo propio del BNG. Las celdas verdes son ventajas y las naranjas, trabajo extra o riesgo. La consola está en casi todos los equipos pero no tiene nada de lo demás; NETCONF es la única con borrador y commit confirmado; gNMI es la mejor para observar y todavía la menos común para configurar pools y perfiles.</figcaption></figure><div class="prose"><p>En Fibra Ejemplo, la decisión fue simple: NETCONF con commit confirmado para configurar los BNG de la marca X, que lo soportan completo; consola con un programa cuidadoso para los de la marca Y, que solo tienen NETCONF para las interfaces; y gNMI solo para leer, en la verificación posterior al cambio.</p></div></section>
+<section><h2>Python con ncclient y pygnmi</h2><div class="prose"><p>Las dos bibliotecas públicas de Python más usadas para estas puertas son <b>ncclient</b>, para NETCONF, y <b>pygnmi</b>, para gNMI. Este es el corazón del programa de despliegue de Noelia, con ncclient, contra un BNG de la marca X (el contenido de <code>CAMBIO</code> es el XML que produce la traducción a partir de los datos del repositorio):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">from ncclient import manager</span>
+<span class="ln"></span>
+<span class="ln">with manager.connect(host="10.10.2.12", port=830, username="despliegue",</span>
+<span class="ln">                     password=secreto("netconf/BNG-NORTE-2"),</span>
+<span class="ln">                     hostkey_verify=True) as bng:</span>
+<span class="ln">    assert ":confirmed-commit:1.1" in " ".join(bng.server_capabilities)</span>
+<span class="ln">    with bng.locked("candidate"):</span>
+<span class="ln">        bng.discard_changes()</span>
+<span class="ln">        bng.edit_config(target="candidate", config=CAMBIO)</span>
+<span class="ln">        bng.validate(source="candidate")</span>
+<span class="ln">        bng.commit(confirmed=True, timeout="120")</span>
+<span class="ln">        if verificar(bng):          # sesiones, RADIUS, acceso de gestión</span>
+<span class="ln">            bng.commit()            # confirma: el cambio queda firme</span>
+<span class="ln">        else:</span>
+<span class="ln">            bng.cancel_commit()     # vuelve atrás sin esperar el reloj</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Tres decisiones de ese código merecen nombre. El bloqueo (<code>locked</code>) evita que otro programa, o una persona por consola, escriba en el borrador al mismo tiempo. El <code>discard_changes</code> al empezar tira cualquier borrador que haya dejado un intento anterior a medias. Y la verificación decide entre confirmar y cancelar; si el programa muere entre una cosa y la otra, la sesión se cierra y el BNG vuelve atrás solo.</p><p>Con pygnmi, leer y escribir se ve así (un esbozo: la ruta exacta depende de los modelos del equipo):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">from pygnmi.client import gNMIclient</span>
+<span class="ln"></span>
+<span class="ln">with gNMIclient(target=("10.10.2.12", 9339), username="lectura",</span>
+<span class="ln">                password=secreto("gnmi/BNG-NORTE-2")) as bng:</span>
+<span class="ln">    print(bng.capabilities())</span>
+<span class="ln">    print(bng.get(path=["openconfig-interfaces:interfaces/interface[name=eth1]/state/counters"]))</span>
+<span class="ln">    bng.set(update=[("openconfig-interfaces:interfaces/interface[name=eth1]/config",</span>
+<span class="ln">                     {"description": "hacia AGR-NORTE-1"})])</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Aplica un cambio con commit confirmado al BNG simulado y córtalo antes de confirmar</h3></div><p>Vas a conectarte por NETCONF al BNG simulado del proyecto <code>politicas-bng-ejemplo</code>, cambiar la bajada de <code>PLAN-500</code> en el borrador, aplicarla con un commit confirmado de 30 segundos y salir sin confirmar. Necesitas el proyecto instalado como dice su <code>README.md</code>, con su entorno virtual activado. El último comando hace lo mismo con la herramienta del proyecto, para toda la configuración.</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-c"># Terminal 1: el BNG simulado (queda corriendo)</div><div class="cmd-l"><code>python -m bng_simulado --nombre BNG-NORTE-1 --marca X --secreto secreto-norte-1 --coa 3799 --netconf 8302</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-c"># Terminal 2: el programa de prueba, que guardas abajo, y la misma prueba con el proyecto</div><div class="cmd-l"><code>python confirmado.py</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m config_bng aplicar --bng BNG-NORTE-1 --confirmar-en 30 --cortar</code><button type="button" class="copiar">Copiar</button></div></div></div><p>Antes de correrlo, guarda este programa como <code>confirmado.py</code> en la carpeta del proyecto. El usuario y la clave son los del BNG simulado, que están en <code>secretos.yaml</code>; si cambian, el <code>README.md</code> del proyecto manda.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import re</span>
+<span class="ln">import time</span>
+<span class="ln">from ncclient import manager</span>
+<span class="ln"></span>
+<span class="ln">NS = "urn:ejemplo:automatizacion-del-bng:bng"</span>
+<span class="ln">CAMBIO = (f'&lt;config&gt;&lt;bng xmlns="{NS}"&gt;&lt;perfil&gt;&lt;nombre&gt;PLAN-500&lt;/nombre&gt;'</span>
+<span class="ln">          '&lt;bajada-kbps&gt;600000&lt;/bajada-kbps&gt;&lt;/perfil&gt;&lt;/bng&gt;&lt;/config&gt;')</span>
+<span class="ln">DATOS = dict(host="127.0.0.1", port=8302, username="noelia", password="noelia-netconf",</span>
+<span class="ln">             hostkey_verify=False, look_for_keys=False, allow_agent=False)</span>
+<span class="ln"></span>
+<span class="ln">def bajada(bng):</span>
+<span class="ln">    xml = bng.get_config("running").data_xml</span>
+<span class="ln">    return re.search(r"&lt;nombre&gt;PLAN-500&lt;/nombre&gt;&lt;bajada-kbps&gt;(\d+)", xml).group(1)</span>
+<span class="ln"></span>
+<span class="ln">with manager.connect(**DATOS) as bng:</span>
+<span class="ln">    print("Capacidades:", [c for c in bng.server_capabilities if "confirmed-commit" in c])</span>
+<span class="ln">    print("ANTES, bajada de PLAN-500:", bajada(bng))</span>
+<span class="ln">    bng.edit_config(target="candidate", config=CAMBIO)</span>
+<span class="ln">    bng.commit(confirmed=True, timeout="30")</span>
+<span class="ln">    print("CON EL COMMIT CONFIRMADO:", bajada(bng))</span>
+<span class="ln">print("Sesión cerrada sin confirmar. Espero 5 segundos...")</span>
+<span class="ln">time.sleep(5)</span>
+<span class="ln">with manager.connect(**DATOS) as bng:</span>
+<span class="ln">    print("DESPUÉS:", bajada(bng))</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 24 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><ol class="steps"><li><span>Corre el programa y compara las tres lecturas de la bajada de <code>PLAN-500</code> en <code>running</code>.</span></li><li><span>Agrega <code>bng.commit()</code> justo después de la segunda lectura, dentro del primer bloque, y vuelve a correrlo.</span></li><li><span>Cambia <code>600000</code> por <code>50000000</code> y mira qué contesta el BNG simulado en el <code>edit_config</code>.</span></li><li><span>Corre el comando del proyecto y lee lo que va diciendo paso a paso.</span></li></ol><p><b>Qué observar:</b> con el commit confirmado, <code>running</code> ya muestra 600 000 kbps: el cambio está activo de verdad. Al cerrarse la sesión sin confirmar, el BNG simulado vuelve a la configuración anterior, y la tercera lectura muestra otra vez 500 000. Con el <code>commit()</code> agregado, el cambio queda firme (vuelve a correr la versión original para dejarlo en 500 000, o reinicia el BNG simulado). Con 50 000 000, ncclient levanta un <code>RPCError</code> con el mensaje del BNG: «fuera de rango (el modelo dice 64..10000000)», y nada se aplicó. El comando del proyecto bloquea el borrador, edita, valida y hace el commit confirmado, y después corta la conexión de golpe, como un cable que se cae: el BNG simulado vuelve solo a la configuración anterior. Hay más ejemplos en <code>soluciones/cap11/</code>.</p></div><div class="caso"><b>Un caso real</b><p>Un operador FTTH de la región actualizaba de noche la lista de acceso de gestión de sus BNG con un programa que pegaba comandos por consola. Una madrugada, una línea de la lista nueva tenía una máscara equivocada: el primer BNG aplicó la línea y dejó de aceptar conexiones desde el servidor de automatización. El programa, que no esperaba perder la conexión, siguió con el segundo BNG y repitió el error. Los clientes no se enteraron, porque el plano de datos siguió funcionando, pero el operador pasó seis horas sin poder gestionar dos BNG hasta que un técnico llegó a cada central con un cable de consola. Desde entonces, todo cambio que toca el acceso de gestión se aplica con commit confirmado y un plazo de dos minutos, y el programa se detiene ante el primer equipo que no responde.</p></div><div class="ml"><b>En la práctica</b><p>Para quien opera, la diferencia entre puertas se nota en una pregunta muy concreta: «¿qué pasa si se corta a la mitad?». Con la consola, la respuesta es «depende de en qué línea se cortó», y hay que revisar el equipo a mano. Con NETCONF y commit confirmado, la respuesta es «o entró entero y alguien lo confirmó, o en dos minutos está como antes». Por eso, antes de elegir un BNG, el equipo de automatización pide al fabricante la lista de capacidades NETCONF que anuncia cada versión de software, y verifica en el laboratorio que el commit confirmado funcione de verdad, también cuando se corta la conexión.</p></div><div class="prose"><p>Esa noche, Noelia confirmó el cambio en <code>BNG-NORTE-2</code> a los cuarenta segundos: la conexión siguió viva, la lista de acceso quedó bien y el pool nuevo apareció en la configuración. La idea con la que cierra este capítulo es la que hace posible todo lo que sigue: <b>con un protocolo transaccional, un cambio entra entero o no entra, y lo que no se confirma se deshace solo.</b></p></div><div class="quiz"><h3>Pruébate</h3><details><summary>¿Por qué la consola manejada por un programa se rompe con cada versión de software del equipo?</summary><p>Porque el programa lee texto pensado para personas con expresiones regulares; si la versión nueva mueve una columna o cambia la redacción de un mensaje, el programa deja de entender la respuesta, muchas veces sin dar error.</p></details><details><summary>¿Qué diferencia hay entre los almacenes <code>running</code> y <code>candidate</code> de NETCONF?</summary><p><code>running</code> es la configuración que el equipo usa ahora; <code>candidate</code> es un borrador donde se escribe sin cambiar nada, y que pasa a <code>running</code> entero con un <code>commit</code>.</p></details><details><summary>En un commit confirmado, ¿qué tres cosas hacen que el equipo vuelva solo a la configuración anterior?</summary><p>Que venza el plazo sin una confirmación, que la sesión NETCONF se cierre antes de confirmar (si no se usó <code>persist</code>) o que el programa mande <code>cancel-commit</code>.</p></details><details><summary>¿Qué plazo usa el commit confirmado si el programa no lo indica?</summary><p>600 segundos, diez minutos, según la <a href="https://www.rfc-editor.org/rfc/rfc6241" target="_blank" rel="noopener">RFC 6241</a>.</p></details><details><summary>¿Por qué un modelo YANG permite validar un cambio sin conectarse al BNG?</summary><p>Porque el modelo es un archivo público con los tipos, rangos, patrones y condiciones de cada dato; una herramienta puede revisar los datos contra él en la computadora de quien despliega o en la integración continua.</p></details><details><summary>¿Por qué los pools y los perfiles de un BNG casi nunca se configuran con modelos OpenConfig?</summary><p>Porque OpenConfig cubre bien lo común a todos los equipos (interfaces, enrutamiento, sistema), pero lo propio del BNG, como pools de suscriptores, perfiles de servicio, CGNAT o redundancia de sesiones, cada fabricante lo modela en sus propios módulos.</p></details></div><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es XPath y cómo se escribe una condición <code>must</code> que compare dos hojas de un modelo YANG?<small>Pista: busca «YANG must statement XPath examples».</small></li><li>¿Qué es la arquitectura NMDA y qué almacenes nuevos, como <code>operational</code>, agrega la <a href="https://www.rfc-editor.org/rfc/rfc8342" target="_blank" rel="noopener">RFC 8342</a>?<small>Pista: busca «NMDA <a href="https://www.rfc-editor.org/rfc/rfc8342" target="_blank" rel="noopener">RFC 8342</a> datastores».</small></li><li>¿Qué es RESTCONF y en qué se diferencia de NETCONF para usar los mismos modelos YANG?<small>Pista: busca «RESTCONF <a href="https://www.rfc-editor.org/rfc/rfc8040" target="_blank" rel="noopener">RFC 8040</a> vs NETCONF».</small></li><li>¿Qué es Protocol Buffers y por qué gRPC lo usa para codificar sus mensajes?<small>Pista: busca «Protocol Buffers gRPC serialización».</small></li><li>¿Cómo funciona la verificación de la clave del equipo en SSH (<code>known_hosts</code>) y por qué no conviene desactivarla en producción?<small>Pista: busca «SSH host key verification known_hosts».</small></li></ol></div><div class="vids"><span>Para saber más</span><a class="vid" href="https://www.rfc-editor.org/rfc/rfc6241#section-8.4" target="_blank" rel="noopener">RFC 6241: Network Configuration Protocol (NETCONF), sección 8.4, commit confirmado (inglés) <small>norma</small></a><a class="vid" href="https://www.rfc-editor.org/rfc/rfc7950" target="_blank" rel="noopener">RFC 7950: The YANG 1.1 Data Modeling Language (inglés) <small>norma</small></a><a class="vid" href="https://github.com/openconfig/reference/blob/master/rpc/gnmi/gnmi-specification.md" target="_blank" rel="noopener">Especificación de gNMI, de OpenConfig (inglés) <small>norma</small></a><a class="vid" href="https://aaramirez.github.io/gestores-de-olt/05-netconf-yang-y-apis.html" target="_blank" rel="noopener">NETCONF, YANG y APIs, capítulo del curso Gestores de OLT <small>lectura</small></a><a class="vid" href="https://github.com/ncclient/ncclient" target="_blank" rel="noopener">ncclient, cliente NETCONF para Python (inglés) <small>herramienta</small></a><a class="vid" href="https://github.com/akarneliuk/pygnmi" target="_blank" rel="noopener">pygnmi, cliente gNMI para Python (inglés) <small>herramienta</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const BASE={bajada:500000,acl:'10.10.0.0/16'};
+  let st, tick=null;
+  function cambio(){return document.querySelector('[id="11-lab-1"] input[name="a11a-c"]:checked').value;}
+  function reset(){
+    st={run:Object.assign({},BASE),cand:null,ses:false,lock:false,pend:false,resto:0,plazo:0,prev:null,afuera:false,final:'',t:0};
+    if(tick){clearInterval(tick);tick=null;}
+    $('#a11a-log').textContent='';log('El programa está listo. BNG-NORTE-2 corre con su configuración de siempre.');
+    pinta();
+  }
+  function log(m){const t='t='+String(Math.round(st.t)).padStart(3,' ')+' s  ';$('#a11a-log').textContent+=t+m+'\n';$('#a11a-log').scrollTop=1e6;}
+  function alcanzable(){return st.run.acl==='10.10.0.0/16';}
+  function volver(motivo){st.run=st.prev;st.pend=false;st.prev=null;st.final='vuelta';log('BNG: '+motivo+' → vuelve solo a la configuración anterior.');if(tick){clearInterval(tick);tick=null;}}
+  function cortar(motivo){
+    if(!st.ses)return;
+    st.ses=false;st.lock=false;st.cand=null;log(motivo);
+    if(st.pend&&!$('#a11a-per').checked)volver('la sesión que pidió el commit confirmado se cerró');
+  }
+  function avanzar(seg){
+    st.t+=seg;
+    if(st.pend){st.resto-=seg;if(st.resto<=0){st.resto=0;volver('venció el plazo de '+st.plazo+' s sin confirmación');}}
+    pinta();
+  }
+  function arrancarReloj(){if(tick)clearInterval(tick);tick=setInterval(()=>{if(st.pend)avanzar(1);else{clearInterval(tick);tick=null;}},100);}
+  function pinta(){
+    const r=st.run, c=st.cand;
+    const linea=(k,v,b)=>'<div class="'+(v!==b?'nuevo':'')+'">'+k+' '+v+'</div>';
+    $('#a11a-run').innerHTML='<b>running (lo que usa el BNG)</b>'+linea('PLAN-500 bajada',r.bajada+' kbps',BASE.bajada+' kbps')+linea('gestión desde',r.acl,BASE.acl)+
+      (st.pend?'<div class="mal">a prueba: '+st.resto+' s para confirmar</div><div class="a11a-reloj"><i style="width:'+(st.resto/st.plazo*100)+'%"></i></div>':'');
+    $('#a11a-cand').innerHTML='<b>candidate (el borrador)</b>'+(c?linea('PLAN-500 bajada',c.bajada+' kbps',r.bajada+' kbps')+linea('gestión desde',c.acl,r.acl):'<div>'+(st.ses?'igual a running':'—')+'</div>');
+    $('#a11a-ses').innerHTML='<b>Tu sesión NETCONF</b><div class="'+(st.ses?'bien':'mal')+'">'+(st.ses?'conectada'+(st.lock?' · borrador bloqueado':''):'cerrada')+'</div><div class="'+(alcanzable()?'bien':'mal')+'">'+(alcanzable()?'el BNG acepta conexiones de gestión':'el BNG NO acepta tu conexión')+'</div>';
+    $('#a11a-b1').disabled=st.ses||!alcanzable();
+    $('#a11a-b2').disabled=!st.ses||!!c;
+    $('#a11a-b3').disabled=$('#a11a-b3n').disabled=!st.ses||!c;
+    $('#a11a-b4').disabled=!st.ses||!st.pend;
+    $('#a11a-cut').disabled=!st.ses;
+    $('#a11a-salto').disabled=!st.pend;
+    let o='';
+    if(st.final==='firme')o='<span class="ok">Cambio firme: entró entero y lo confirmaste dentro del plazo.</span>';
+    else if(st.final==='vuelta')o='<span class="ok">El BNG volvió solo a la configuración anterior. Nadie tuvo que ir a la central.</span>'+(alcanzable()?'<span>Puedes conectarte de nuevo y corregir el cambio con calma.</span>':'');
+    else if(st.final==='encerrado')o='<span class="warn">Commit normal con un error en la lista de acceso: el cambio quedó firme y ya no puedes entrar al BNG. Sin red de seguridad, alguien tiene que ir a la central Norte con un cable de consola.</span>';
+    else if(st.pend&&!st.ses)o='<span class="warn">El cambio está activo y sin confirmar, y tu sesión se cortó. '+($('#a11a-per').checked?'Con persist, el BNG espera a que venza el plazo: '+st.resto+' s.':'')+'</span>';
+    else if(st.pend)o='<span class="big">Cambio a prueba: activo, con reloj. Verifica y confirma antes de que llegue a cero.</span>';
+    else if(!st.ses)o='<span>Empieza por conectar y bloquear el borrador.</span>';
+    else if(!st.cand)o='<span>Sesión abierta. Escribe el cambio en el borrador: running no cambia.</span>';
+    else o='<span>El cambio está solo en el borrador. Elige commit confirmado (con red) o normal (sin red).</span>';
+    $('#a11a-out').innerHTML=o;
+    $('#a11a-tv').textContent=$('#a11a-t').value+' s';
+  }
+  $('#a11a-b1').addEventListener('click',()=>{st.ses=true;st.lock=true;st.final='';log('→ <hello> · BNG anuncia :candidate :validate :confirmed-commit:1.1');log('→ <lock><target><candidate/></target></lock>  ← <ok/>');pinta();});
+  $('#a11a-b2').addEventListener('click',()=>{st.cand=Object.assign({},st.run);
+    if(cambio()==='perfil'){st.cand.bajada=600000;log('→ <edit-config> candidate: perfil PLAN-500, bajada 600000  ← <ok/>');}
+    else{st.cand.acl='10.10.1.0/24';log('→ <edit-config> candidate: gestión desde 10.10.1.0/24 (debía ser 10.10.0.0/16)  ← <ok/>');}
+    log('→ <validate> candidate  ← <ok/> (el modelo no sabe que la dirección es «la equivocada»)');pinta();});
+  $('#a11a-b3').addEventListener('click',()=>{
+    st.prev=Object.assign({},st.run);st.run=Object.assign({},st.cand);st.cand=null;st.pend=true;st.plazo=+$('#a11a-t').value;st.resto=st.plazo;st.final='';
+    log('→ <commit><confirmed/><confirm-timeout>'+st.plazo+'</confirm-timeout>'+($('#a11a-per').checked?'<persist>despliegue-0412</persist>':'')+'</commit>  ← <ok/>');
+    log('BNG: running cambió; guarda la anterior y arranca el reloj.');
+    if(!alcanzable())cortar('✗ La lista de acceso nueva no incluye tu dirección: el BNG corta tu conexión.');
+    arrancarReloj();pinta();});
+  $('#a11a-b3n').addEventListener('click',()=>{
+    st.run=Object.assign({},st.cand);st.cand=null;st.final='';
+    log('→ <commit/>  ← <ok/>  (sin red de seguridad)');
+    if(!alcanzable()){cortar('✗ La lista de acceso nueva no incluye tu dirección: el BNG corta tu conexión.');st.final='encerrado';}
+    else st.final='firme';
+    pinta();});
+  $('#a11a-b4').addEventListener('click',()=>{st.pend=false;st.prev=null;st.final='firme';log('→ <commit/>  ← <ok/>  confirmado: el cambio queda firme');if(tick){clearInterval(tick);tick=null;}pinta();});
+  $('#a11a-cut').addEventListener('click',()=>{cortar('✗ Se cortó la conexión (cerraste la laptop, se cayó la VPN…).');pinta();});
+  $('#a11a-salto').addEventListener('click',()=>avanzar(30));
+  $('#a11a-rei').addEventListener('click',reset);
+  $('#a11a-t').addEventListener('input',()=>{$('#a11a-tv').textContent=$('#a11a-t').value+' s';});
+  document.querySelectorAll('[id="11-lab-1"] input[name="a11a-c"]').forEach(r=>r.addEventListener('change',reset));
+  reset();
+})();
+</script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const Y=[
+    ['x','typedef nombre-corto {'],['np','  type string { length "1..32";'],['np','                pattern "[A-Z0-9][A-Z0-9-]*"; }'],['x','}'],
+    ['x','typedef kbps {'],['kr','  type uint32 { range "64..10000000"; }'],['x','}'],
+    ['x','container bng {'],['x','  list perfil {'],['x','    key nombre;'],
+    ['n','    leaf nombre      { type nombre-corto; }'],
+    ['bm','    leaf bajada-kbps { type kbps; mandatory true; }'],
+    ['sm','    leaf subida-kbps { type kbps; mandatory true;'],
+    ['su','      must ". <= ../bajada-kbps"; }'],
+    ['pb','    leaf portal      { type boolean; default false; }'],
+    ['x','  }'],['x','}']];
+  const P={ok:['PLAN-500','500000','250000','false',0],rango:['PLAN-500','50000000','250000','false',0],patron:['plan-500','500000','250000','false',0],
+    falta:['PLAN-500','500000','','false',0],texto:['PLAN-500','500M','250000','false',0],bool:['SUSPENDIDO','1000','1000','sí',0],must:['PLAN-500','500000','600000','false',1]};
+  const num=v=>/^\d+$/.test(v)?+v:null;
+  function validar(){
+    const n=$('#a11b-n').value.trim(),b=$('#a11b-b').value.trim(),s=$('#a11b-s').value.trim(),pt=$('#a11b-p').value.trim(),conMust=$('#a11b-must').checked;
+    const errs=[],ok=new Set(),hoja={};
+    const ruta=h=>"/ebng:bng/ebng:perfil[ebng:nombre='"+(n||'?')+"']/ebng:"+h;
+    if(n.length>=1&&n.length<=32&&/^[A-Z0-9][A-Z0-9-]*$/.test(n))ok.add('np');else{errs.push({r:'np',h:'nombre',tag:'invalid-value',msg:'«'+n+'» no cumple length 1..32 y pattern [A-Z0-9][A-Z0-9-]*'});hoja.n=1;}
+    const hojaKbps=(v,h,r,k)=>{
+      if(v===''){errs.push({r:r,h:h,tag:'data-missing',msg:'falta un dato obligatorio'});hoja[k]=1;return null;}
+      const x=num(v);
+      if(x===null){errs.push({r:'kr',h:h,tag:'invalid-value',msg:'«'+v+'» no es un uint32'});hoja[k]=1;return null;}
+      if(x<64||x>10000000){errs.push({r:'kr',h:h,tag:'invalid-value',msg:x.toLocaleString('es')+' fuera del rango 64..10000000'});hoja[k]=1;return null;}
+      ok.add(r);ok.add('kr');return x;
+    };
+    const vb=hojaKbps(b,'bajada-kbps','bm','b'), vs=hojaKbps(s,'subida-kbps','sm','s');
+    if(conMust&&vb!==null&&vs!==null){if(vs>vb){errs.push({r:'su',h:'subida-kbps',tag:'operation-failed',app:'must-violation',msg:'la subida no puede superar la bajada'});hoja.s=1;}else ok.add('su');}
+    if(pt===''||pt==='true'||pt==='false')ok.add('pb');else{errs.push({r:'pb',h:'portal',tag:'invalid-value',msg:'«'+pt+'» no es un boolean (true o false)'});hoja.p=1;}
+    if(errs.some(e=>e.r==='kr'))ok.delete('kr');
+    const fall=new Set(errs.map(e=>e.r));
+    $('#a11b-yang').innerHTML=Y.map(([k,t])=>{let c=fall.has(k)?'falla':(ok.has(k)?'ok':'');if(k==='su'&&!conMust)c='apag';return '<span class="'+c+'">'+t.replace(/</g,'&lt;')+(c==='falla'?'   ✗':c==='ok'?'   ✓':'')+'</span>';}).join('');
+    [['n','#a11b-n'],['b','#a11b-b'],['s','#a11b-s'],['p','#a11b-p']].forEach(([k,sel])=>$(sel).classList.toggle('mal',!!hoja[k]));
+    let h;
+    if(!errs.length)h='<span class="t">Validación local: todo cumple</span><span class="g">El edit-config se puede mandar.</span><span> </span><span class="t">Lo que contestaría el BNG:</span><span>&lt;rpc-reply message-id="7"&gt;</span><span>  &lt;ok/&gt;</span><span>&lt;/rpc-reply&gt;</span>';
+    else{const e=errs[0];
+      h='<span class="t">Validación local: '+errs.length+' error'+(errs.length>1?'es':'')+'</span>'+errs.map(x=>'<span class="e">✗ '+x.h+': '+x.msg+'</span>').join('')+'<span> </span><span class="t">Lo que contestaría el BNG (el primero):</span>'+
+        '<span>&lt;rpc-error&gt;</span><span>  &lt;error-type&gt;application&lt;/error-type&gt;</span><span>  &lt;error-tag&gt;'+e.tag+'&lt;/error-tag&gt;</span>'+(e.app?'<span>  &lt;error-app-tag&gt;'+e.app+'&lt;/error-app-tag&gt;</span>':'')+
+        '<span>  &lt;error-path&gt;'+ruta(e.h)+'&lt;/error-path&gt;</span><span>  &lt;error-message&gt;'+e.msg+'&lt;/error-message&gt;</span><span>&lt;/rpc-error&gt;</span>';}
+    $('#a11b-res').innerHTML=h;
+    let o;
+    if(!errs.length){o='<span class="ok">El perfil cumple el modelo.</span>';
+      if(vb!==null&&vs!==null&&vs>vb)o+='<span class="warn">Pero la subida es mayor que la bajada: el modelo del curso no lo revisa. Activa la regla must, o déjalo para las pruebas de los datos del capítulo 12.</span>';
+      else o+='<span>El modelo valida tipos y reglas, no el negocio: un PLAN-500 con 400 000 kbps también pasaría. Eso lo atrapan las pruebas de los datos del capítulo 12.</span>';}
+    else{
+      const cons={np:'Por la consola, un nombre así se aceptaría y RADIUS, que manda PLAN-500, no lo encontraría nunca.',kr:'Por la consola, el equipo podría aceptar el texto y fallar recién al aplicar, o recortarlo sin avisar.',
+        su:'Esta regla no es de un solo dato: compara dos hojas con XPath. La consola casi nunca revisa algo así.',bm:'El modelo exige el dato; StrictUndefined en la plantilla lo habría detectado aún antes, al generar.',sm:'El modelo exige el dato; StrictUndefined en la plantilla lo habría detectado aún antes, al generar.',pb:'Un boolean de YANG solo acepta true o false: ni «sí», ni 1, ni «verdadero».'};
+      o='<span class="warn">Rechazado sin tocar el equipo: '+errs[0].h+' ('+errs[0].tag+').</span><span>'+(cons[errs[0].r]||'')+'</span>';}
+    $('#a11b-out').innerHTML=o;
+  }
+  ['#a11b-n','#a11b-b','#a11b-s','#a11b-p'].forEach(s=>$(s).addEventListener('input',validar));
+  $('#a11b-must').addEventListener('change',validar);
+  document.querySelectorAll('[id="11-lab-2"] [data-p]').forEach(bt=>bt.addEventListener('click',()=>{const v=P[bt.dataset.p];$('#a11b-n').value=v[0];$('#a11b-b').value=v[1];$('#a11b-s').value=v[2];$('#a11b-p').value=v[3];if(v[4])$('#a11b-must').checked=true;validar();}));
+  validar();
+})();
+</script>
+</body>
+</html>

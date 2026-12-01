@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Un servidor para el BNG · Automatizar el BNG: RADIUS, políticas y configuración como código · Automatizar el BNG: RADIUS, políticas y configuración como código</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Cómo se construye el software que gestiona los BNG de un operador: el servidor RADIUS y su base de suscriptores, los atributos de cada fabricante, el servicio que convierte las órdenes del negocio en RADIUS y CoA, la contabilidad, la configuración del BNG como código con plantillas, NETCONF y gNMI, y la escala, la seguridad, las pruebas y la operación de todo eso.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="radius-en-bytes">
+<header class="topbar"><a class="brand" href="index.html"><b>Automatizar</b> el BNG</a><span class="eyebrow">Curso visual e interactivo · Telco</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 03 DE 16</span><h1>Un servidor RADIUS para el BNG en Python</h1><p class="lede">Cada vez que una casa de Las Acacias se conecta, BNG-NORTE-1 manda unos cien bytes por UDP y espera otros cien de vuelta. Este capítulo abre esos bytes: qué pregunta el BNG, cómo se reconoce a la casa, qué hay que contestarle y cómo se escribe, con una biblioteca pública de Python, el servidor que lo hace para varios BNG a la vez.</p></header>
+<section><div class="prose"><p>Ramiro tiene en la pantalla una captura de tráfico de <code>BNG-NORTE-1</code> de las 7:58 de un lunes, el minuto en que volvió la luz en Las Acacias. Cada línea es un paquete de unos cien bytes que va del BNG a <code>radius-1</code>, y otro parecido que vuelve. En un minuto hay más de doscientos pares. Si uno solo de esos pedidos se contesta mal, una casa se queda sin Internet; si se contesta tarde, el BNG lo repite, y el servidor recibe más trabajo justo cuando menos lo necesita.</p><p>Por eso Ramiro le pide a cada persona nueva del equipo lo mismo: antes de tocar el servidor, aprender a leer esos cien bytes. No el protocolo entero, que tiene su propio curso, sino lo que <b>un BNG</b> pregunta y lo que <b>un BNG</b> espera de vuelta. Con eso, el servidor que hay que escribir es sorprendentemente pequeño.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en un formulario de papel con casillas numeradas que una oficina le manda a otra, siempre por correo y siempre con un número de trámite. La casilla 1 es el nombre, la 4 es quién lo manda, la 87 es por qué ventanilla entró. Quien contesta usa el mismo número de trámite, llena otras casillas («casilla 88: sala ACACIAS-CGN») y firma con un sello que solo conocen las dos oficinas. Si el correo se pierde, la primera oficina manda el mismo formulario otra vez, con el mismo número de trámite; la segunda, si ya lo había contestado, manda la misma respuesta, sin volver a estudiar el caso.</p></div></section>
+<section><h2>El protocolo en una línea</h2><div class="prose"><p><b>RADIUS</b> (<i>Remote Authentication Dial-In User Service</i>, servicio de autenticación remota de usuarios) es el protocolo con que el BNG pregunta, y está definido en la <b><a href="https://www.rfc-editor.org/rfc/rfc2865" target="_blank" rel="noopener">RFC 2865</a></b>. Viaja en <b>UDP</b> (<i>User Datagram Protocol</i>, protocolo de datagramas de usuario), el transporte sin conexión ni saludo previo, al puerto 1812 para la autenticación y al 1813 para la contabilidad. El BNG es el <b>cliente RADIUS</b>, que la norma llama <b>NAS</b> (<i>Network Access Server</i>, servidor de acceso a la red); el programa de este capítulo es el <b>servidor RADIUS</b>.</p><p>Cada paquete tiene una cabecera fija de 20 bytes y después una lista de <b>atributos</b> (<i>attributes</i>), las casillas del formulario:</p><ul><li><b>Código</b> (1 byte): qué clase de mensaje es. <code>1</code> Access-Request, <code>2</code> Access-Accept, <code>3</code> Access-Reject, <code>4</code> Accounting-Request, <code>5</code> Accounting-Response.</li><li><b>Identificador</b> (1 byte): el número de trámite. Sirve para emparejar cada respuesta con su pregunta y para reconocer las repeticiones.</li><li><b>Largo</b> (2 bytes): cuántos bytes mide el paquete entero.</li><li><b>Autenticador</b> (<i>Authenticator</i>, 16 bytes): en la pregunta, un número al azar; en la respuesta, una firma calculada con el <b>secreto compartido</b> (<i>shared secret</i>), una clave que solo conocen ese BNG y el servidor.</li><li><b>Atributos</b>: cada uno con un byte de <b>tipo</b> (el número de la casilla), un byte de <b>largo</b> (que incluye esos dos bytes) y el <b>valor</b>, de hasta 253 bytes.</li></ul><p>Esa forma de escribir los atributos se conoce como <b>TLV</b> (<i>Type-Length-Value</i>, tipo, largo y valor), y es lo único que hay que entender para leer cualquier paquete RADIUS. El BNG no ve la palabra <code>Framed-Pool</code>: ve un byte <code>88</code> (en hexadecimal, <code>58</code>), un largo y unas letras.</p></div><figure class="fig fig-esquema" id="03-diagrama-2"><div class="lienzo"><svg viewBox="0 0 960 430" style="min-width:760px" role="img" aria-label="Un Access-Accept para Elena, byte por byte. Cabecera de 20 bytes: código 02, Access-Accept; identificador 25 en hexadecimal, 37, el mismo del pedido; largo 00 49, 73 bytes; y 16 bytes de autenticador, la firma con el secreto. Después, cuatro atributos con tipo, largo y valor: 50 12 y 16 bytes de firma, Message-Authenticator; 58 0d y las letras de ACACIAS-CGN, Framed-Pool; 55 06 y 00 00 03 84, que es 900, Acct-Interim-Interval; y 1a 10, Vendor-Specific, con el número de fabricante 00 00 7e d9, 32473, y adentro 01 0a y las letras de PLAN-200, el atributo X-Perfil-Servicio de la marca X. La suma da 20 más 18 más 13 más 6 más 16, 73 bytes.">
+  <text x="30" y="26" class="t t-xs t-b t-m">CABECERA · 20 BYTES</text>
+  <g class="t t-xs t-m">
+    <text x="30" y="46">CÓDIGO</text><text x="128" y="46">IDENTIFICADOR</text><text x="248" y="46">LARGO</text><text x="378" y="46">AUTENTICADOR (16 BYTES)</text>
+  </g>
+  <rect x="30" y="54" width="90" height="44" rx="6" class="caja"/>
+  <text x="44" y="74" class="t t-mono t-b">02</text><text x="44" y="90" class="t t-s t-m">Accept</text>
+  <rect x="128" y="54" width="112" height="44" rx="6" class="caja"/>
+  <text x="142" y="74" class="t t-mono t-b">25</text><text x="142" y="90" class="t t-s t-m">= 37, el del pedido</text>
+  <rect x="248" y="54" width="122" height="44" rx="6" class="caja"/>
+  <text x="262" y="74" class="t t-mono t-b">00 49</text><text x="262" y="90" class="t t-s t-m">= 73 bytes</text>
+  <rect x="378" y="54" width="552" height="44" rx="6" class="caja"/>
+  <text x="392" y="74" class="t t-mono t-b">7c be 45 3c ed 6a 74 fe d1 40 96 42 5c 6e 79 82</text>
+  <text x="392" y="90" class="t t-s t-m">firma de la respuesta: MD5 del paquete, el autenticador del pedido y el secreto</text>
+
+  <text x="30" y="136" class="t t-xs t-b t-m">ATRIBUTOS · TIPO, LARGO Y VALOR</text>
+  <g class="t t-xs t-m"><text x="30" y="154">TIPO</text><text x="88" y="154">LARGO</text><text x="146" y="154">VALOR</text></g>
+
+  
+  <rect x="30" y="162" width="50" height="38" rx="5" class="c-tra"/><text x="44" y="186" class="t t-mono t-b">50</text>
+  <rect x="88" y="162" width="50" height="38" rx="5" class="c-tra"/><text x="102" y="186" class="t t-mono t-b">12</text>
+  <rect x="146" y="162" width="420" height="38" rx="5" class="c-tra"/><text x="160" y="186" class="t t-s">16 bytes de firma (HMAC-MD5 con el secreto)</text>
+  <text x="584" y="180" class="t t-b">Message-Authenticator</text><text x="584" y="196" class="t t-s t-m">tipo 80 · 18 bytes</text>
+
+  
+  <rect x="30" y="212" width="50" height="38" rx="5" class="c-red"/><text x="44" y="236" class="t t-mono t-b">58</text>
+  <rect x="88" y="212" width="50" height="38" rx="5" class="c-red"/><text x="102" y="236" class="t t-mono t-b">0d</text>
+  <rect x="146" y="212" width="420" height="38" rx="5" class="c-red"/><text x="160" y="236" class="t t-s"><tspan class="t-mono">41 43 41 43 49 41 53 2d 43 47 4e</tspan> · «ACACIAS-CGN»</text>
+  <text x="584" y="230" class="t t-b">Framed-Pool</text><text x="584" y="246" class="t t-s t-m">tipo 88 · 13 bytes: de qué pool sacar la dirección</text>
+
+  
+  <rect x="30" y="262" width="50" height="38" rx="5" class="c-enl"/><text x="44" y="286" class="t t-mono t-b">55</text>
+  <rect x="88" y="262" width="50" height="38" rx="5" class="c-enl"/><text x="102" y="286" class="t t-mono t-b">06</text>
+  <rect x="146" y="262" width="420" height="38" rx="5" class="c-enl"/><text x="160" y="286" class="t t-s"><tspan class="t-mono">00 00 03 84</tspan> · un entero de 4 bytes: 900</text>
+  <text x="584" y="280" class="t t-b">Acct-Interim-Interval</text><text x="584" y="296" class="t t-s t-m">tipo 85 · 6 bytes: un aviso cada 15 minutos</text>
+
+  
+  <rect x="30" y="312" width="50" height="58" rx="5" class="c-apl"/><text x="44" y="346" class="t t-mono t-b">1a</text>
+  <rect x="88" y="312" width="50" height="58" rx="5" class="c-apl"/><text x="102" y="346" class="t t-mono t-b">10</text>
+  <rect x="146" y="312" width="420" height="58" rx="5" class="c-apl"/>
+  <rect x="154" y="320" width="112" height="42" rx="4" class="caja"/><text x="162" y="338" class="t t-s t-mono t-b">00 00 7e d9</text><text x="162" y="354" class="t t-s t-m">fabricante 32473</text>
+  <rect x="272" y="320" width="34" height="42" rx="4" class="caja"/><text x="280" y="346" class="t t-s t-mono t-b">01</text>
+  <rect x="312" y="320" width="34" height="42" rx="4" class="caja"/><text x="320" y="346" class="t t-s t-mono t-b">0a</text>
+  <rect x="352" y="320" width="206" height="42" rx="4" class="caja"/><text x="360" y="338" class="t t-s t-mono">50 4c 41 4e 2d 32 30 30</text><text x="360" y="354" class="t t-s t-m">«PLAN-200»</text>
+  <text x="584" y="334" class="t t-b">Vendor-Specific → X-Perfil-Servicio</text>
+  <text x="584" y="350" class="t t-s t-m">tipo 26 · 16 bytes: subatributo 1 de la marca X</text>
+  <text x="584" y="366" class="t t-s t-m">(el capítulo 4 lo abre por dentro)</text>
+
+  <text x="30" y="410" class="t t-b">20 + 18 + 13 + 6 + 16 = 73 bytes</text>
+  <text x="300" y="410" class="t t-s t-m">el mismo número que dice el campo LARGO de la cabecera</text>
+</svg></div><figcaption><b>Un Access-Accept para Elena, byte por byte (reducido a cuatro atributos, como el del servidor mínimo de más abajo).</b> Arriba, la cabecera de 20 bytes en cuatro cajas: código <code>02</code> (Access-Accept), identificador <code>25</code> (el mismo del pedido), largo <code>00 49</code> (73 bytes) y los 16 bytes del autenticador, la firma con el secreto. Debajo, cuatro atributos, cada uno con su tipo, su largo y su valor en un color: <code>50 12</code> y 16 bytes de firma (<code>Message-Authenticator</code>); <code>58 0d</code> y las letras de <code>ACACIAS-CGN</code> (<code>Framed-Pool</code>); <code>55 06</code> y <code>00 00 03 84</code>, que es 900 (<code>Acct-Interim-Interval</code>); y <code>1a 10</code> con el número de fabricante <code>00 00 7e d9</code> (32473) y adentro <code>01 0a</code> y las letras de <code>PLAN-200</code> (el perfil de la marca X). A la derecha, la suma: 20 + 18 + 13 + 6 + 16 = 73 bytes.</figcaption></figure><div class="prose"><p>El secreto compartido protege dos cosas: la clave del usuario, que viaja ocultada con él, y la respuesta, que el BNG verifica antes de obedecerla. Cómo se calculan esas firmas, por qué el esquema original es débil y qué es Blast-RADIUS están a fondo en el curso <a href="https://aaramirez.github.io/radius-y-aaa/temario.html" target="_blank" rel="noopener">RADIUS y AAA</a>. Aquí alcanza con una consecuencia práctica: <b>con el secreto equivocado, no hay conversación</b>. El servidor descarta el pedido sin contestar, y el BNG cree que el servidor está caído.</p></div></section>
+<section><h2>El Access-Request típico de una sesión PPPoE o IPoE</h2><div class="prose"><p>Esto es lo que manda <code>BNG-NORTE-1</code> cuando la casa de Elena abre su sesión <b>IPoE</b> (<i>IP over Ethernet</i>, IP sobre Ethernet). Es la salida real del BNG simulado del proyecto del curso:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">Access-Request (id 37)   BNG-NORTE-1 -&gt; radius-1:1812</span>
+<span class="ln">  Message-Authenticator = (firma de 16 bytes)</span>
+<span class="ln">  User-Name             = "OLT-NORTE-1 xpon 0/5/3:1"</span>
+<span class="ln">  User-Password         = (oculta: la clave fija de las sesiones IPoE)</span>
+<span class="ln">  NAS-Identifier        = "BNG-NORTE-1"</span>
+<span class="ln">  NAS-IP-Address        = 192.0.2.11</span>
+<span class="ln">  NAS-Port-Type         = Ethernet</span>
+<span class="ln">  NAS-Port-Id           = "lag-1:2010.1301"</span>
+<span class="ln">  Service-Type          = Framed-User</span>
+<span class="ln">  ADSL-Agent-Circuit-Id = "OLT-NORTE-1 xpon 0/5/3:1"</span>
+<span class="ln">  ADSL-Agent-Remote-Id  = "EJMP0001A2B3"</span>
+<span class="ln">  Calling-Station-Id    = "00:00:5e:00:53:4b"</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Cada atributo responde una de tres preguntas que el servidor necesita.</p><p><b>¿Quién pregunta?</b> <code>NAS-Identifier</code> y <code>NAS-IP-Address</code> dicen qué BNG es. El servidor los usa para elegir el secreto, la marca y el pool que corresponden a ese equipo.</p><p><b>¿Por dónde entró?</b> <code>NAS-Port-Id</code> es el puerto del BNG, escrito a la manera de cada marca: aquí, el enlace <code>lag-1</code> con la S-VLAN 2010 (todo Las Acacias) y la C-VLAN 1301 (la ONT 1). <code>NAS-Port-Type = Ethernet</code> dice que es una conexión Ethernet.</p><p><b>¿Quién dice ser?</b> Aquí está la parte importante. En IPoE no hay usuario ni clave: la casa pidió su dirección con <b>DHCP</b> (<i>Dynamic Host Configuration Protocol</i>, protocolo de configuración dinámica de equipos) y nadie escribió nada. Lo que identifica a la casa lo agregó la OLT en el camino. Cuando el pedido DHCP de la ONT pasa por la <code>OLT-NORTE-1</code>, la OLT le pega la <b>opción 82</b> (<i>Relay Agent Information</i>, información del agente de retransmisión, <a href="https://www.rfc-editor.org/rfc/rfc3046" target="_blank" rel="noopener">RFC 3046</a>), con dos datos: el <b>identificador de circuito</b> (<i>Circuit-ID</i>), que dice por qué puerto y qué ONT entró, y el <b>identificador remoto</b> (<i>Remote-ID</i>), que en Fibra Ejemplo es el número de serie de la ONT. El BNG copia esos dos datos al Access-Request en <code>ADSL-Agent-Circuit-Id</code> y <code>ADSL-Agent-Remote-Id</code>, y como no hay usuario, usa también el circuito como <code>User-Name</code>. La clave es una fija, igual para todas las sesiones IPoE: no prueba nada, solo llena la casilla.</p><p><code>Calling-Station-Id</code> es la dirección física (<b>MAC</b>, <i>Media Access Control</i>) del equipo de la casa. Sirve para el registro y para diagnosticar, pero casi nunca para identificar: cambia cada vez que se cambia el equipo.</p></div><figure class="fig fig-flujo" id="03-diagrama-3"><div class="lienzo"><svg viewBox="0 0 1010 480" style="min-width:760px" role="img" aria-label="De dónde sale la identidad de una casa IPoE: la ONT de la casa 14 manda un DHCP Discover sin identificación propia; la OLT-NORTE-1 le agrega la opción 82 con el circuito OLT-NORTE-1 xpon 0/5/3:1 y el identificador remoto EJMP0001A2B3, y lo pasa al BNG por la S-VLAN 2010 y la C-VLAN 1301; BNG-NORTE-1 retiene el Discover y arma el Access-Request copiando el circuito en User-Name y en ADSL-Agent-Circuit-Id, el identificador remoto en ADSL-Agent-Remote-Id y las VLAN en NAS-Port-Id; radius-1 contesta; el BNG ofrece la dirección a la ONT después de quitar la opción 82. La OLT escribe la identidad y el BNG escribe el puerto.">
+  <defs>
+    <marker id="a33-fl-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-red)"/></marker>
+    <marker id="a33-fl-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+    <marker id="a33-fl-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-enl)"/></marker>
+  </defs>
+  <rect x="20" y="16" width="160" height="50" rx="10" class="d-casa"/><text x="32" y="38" class="t t-b">ONT · casa 14</text><text x="32" y="56" class="t t-s">no sabe quién es</text>
+  <rect x="240" y="16" width="160" height="50" rx="10" class="c-enl"/><text x="252" y="38" class="t t-b t-mono">OLT-NORTE-1</text><text x="252" y="56" class="t t-s">agrega la opción 82</text>
+  <rect x="480" y="16" width="160" height="50" rx="10" class="caja"/><text x="492" y="38" class="t t-b t-mono">BNG-NORTE-1</text><text x="492" y="56" class="t t-s t-m">copia y pregunta</text>
+  <rect x="710" y="16" width="160" height="50" rx="10" class="c-apl"/><text x="722" y="38" class="t t-b t-mono">radius-1</text><text x="722" y="56" class="t t-s">reconoce la línea</text>
+  <line x1="100" y1="66" x2="100" y2="440" class="vida"/>
+  <line x1="320" y1="66" x2="320" y2="440" class="vida"/>
+  <line x1="560" y1="66" x2="560" y2="440" class="vida"/>
+  <line x1="790" y1="66" x2="790" y2="440" class="vida"/>
+
+  <line x1="100" y1="112" x2="318" y2="114" class="ln s-red" style="stroke-width:2.2" marker-end="url(#a33-fl-red)"/>
+  <text x="108" y="104" class="t t-s">① DHCP Discover (VLAN 100)</text>
+
+  <line x1="320" y1="176" x2="558" y2="178" class="ln s-enl" style="stroke-width:2.4" marker-end="url(#a33-fl-enl)"/>
+  <text x="328" y="138" class="t t-s">② Discover + opción 82</text>
+  <text x="328" y="154" class="t t-s t-mono t-m">Circuit-ID OLT-NORTE-1 xpon 0/5/3:1</text>
+  <text x="328" y="168" class="t t-s t-mono t-m">Remote-ID  EJMP0001A2B3</text>
+  <text x="328" y="194" class="t t-s t-m">S-VLAN 2010 · C-VLAN 1301</text>
+
+  <line x1="560" y1="250" x2="788" y2="252" class="ln s-apl" style="stroke-width:2.4" marker-end="url(#a33-fl-apl)"/>
+  <text x="568" y="222" class="t t-s">③ Access-Request</text>
+  <text x="568" y="238" class="t t-s t-mono t-m">User-Name = circuito</text>
+  <text x="568" y="270" class="t t-s t-mono t-m">ADSL-Agent-Circuit-Id = circuito</text>
+  <text x="568" y="284" class="t t-s t-mono t-m">ADSL-Agent-Remote-Id = EJMP0001A2B3</text>
+  <text x="568" y="298" class="t t-s t-mono t-m">NAS-Port-Id = "lag-1:2010.1301"</text>
+
+  <line x1="790" y1="340" x2="562" y2="342" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a33-fl-apl)"/>
+  <text x="600" y="332" class="t t-s">④ Access-Accept · PLAN-200</text>
+
+  <line x1="560" y1="402" x2="102" y2="404" class="ln s-red" style="stroke-width:2.2" marker-end="url(#a33-fl-red)"/>
+  <text x="200" y="394" class="t t-s">⑤ DHCP Offer 100.64.12.37 (sin la opción 82)</text>
+
+  <g class="t t-xs t-b">
+    <text x="890" y="150" class="k-enl">LA OLT ESCRIBE</text><text x="890" y="164" class="t-m">la identidad:</text><text x="890" y="178" class="t-m">circuito y serie</text>
+    <text x="890" y="262" class="t-m">EL BNG ESCRIBE</text><text x="890" y="276" class="t-m">el puerto y</text><text x="890" y="290" class="t-m">quién pregunta</text>
+  </g>
+  <text x="470" y="468" text-anchor="middle" class="t t-s t-m">La casa no escribe nada: su identidad la pone la red, por eso no hay usuario ni clave que cargar en el router.</text>
+</svg></div><figcaption><b>De dónde sale la identidad de una casa IPoE.</b> Cuatro participantes: la ONT de la casa 14, la <code>OLT-NORTE-1</code>, <code>BNG-NORTE-1</code> y <code>radius-1</code>; el tiempo corre hacia abajo. ① La ONT manda un DHCP Discover sin ninguna identificación propia. ② La OLT le agrega la opción 82, con el circuito <code>OLT-NORTE-1 xpon 0/5/3:1</code> y el identificador remoto <code>EJMP0001A2B3</code>, y lo pasa al BNG por la S-VLAN 2010 y la C-VLAN 1301. ③ El BNG retiene el Discover y arma el Access-Request: copia el circuito en <code>User-Name</code> y en <code>ADSL-Agent-Circuit-Id</code>, el identificador remoto en <code>ADSL-Agent-Remote-Id</code> y las VLAN en <code>NAS-Port-Id</code>. ④ RADIUS contesta. ⑤ El BNG ofrece la dirección a la ONT, después de quitar la opción 82. A la derecha, quién escribe cada dato: la OLT la identidad, el BNG el puerto.</figcaption></figure><div class="prose"><p>Con <b>PPPoE</b> (<i>Point-to-Point Protocol over Ethernet</i>, protocolo punto a punto sobre Ethernet), el pedido cambia en una cosa: el router de la casa sí manda usuario y clave, y el BNG los pone en <code>User-Name</code> y en <code>User-Password</code> o <code>CHAP-Password</code>, según el método que negociaron. La OLT agrega igual la identificación de la línea, porque también intercepta los mensajes de descubrimiento de PPPoE, y el BNG la copia a los mismos atributos <code>ADSL-Agent-*</code>. El proyecto del curso tiene unas cuentas PPPoE de un barrio antiguo de la central Norte, como <code>jgomez@fibraejemplo</code>, para probar ese caso.</p><p>Los atributos <code>ADSL-Agent-Circuit-Id</code> y <code>ADSL-Agent-Remote-Id</code> llevan «ADSL» en el nombre aunque la línea sea de fibra: los registró el DSL Forum, hoy Broadband Forum, en la época del cobre, y los publicó la <b><a href="https://www.rfc-editor.org/rfc/rfc4679" target="_blank" rel="noopener">RFC 4679</a></b>. El capítulo <a href="04-diccionarios-y-vsa.html">Diccionarios y VSA</a> los abre por dentro.</p></div></section>
+<section><h2>Cómo reconocer al cliente: por usuario y clave, por la línea o por la ONT</h2><div class="prose"><p>Con lo que trae el pedido, el servidor puede reconocer a una casa de tres maneras. Cada operador elige una, o una combinación, y la elección tiene consecuencias que se pagan años después.</p><div class="tbl"><table><thead><tr><th>Cómo</th><th>Qué mira</th><th>A favor</th><th>En contra</th></tr></thead><tbody><tr><td><b>Usuario y clave</b> (PPPoE)</td><td><code>User-Name</code> y la clave</td><td>La cuenta sigue al cliente: si se muda de casa, el router se lleva la cuenta</td><td>Hay que cargar la clave en el router, y una clave copiada funciona en otra casa</td></tr><tr><td><b>La línea</b> (IPoE)</td><td><code>ADSL-Agent-Circuit-Id</code></td><td>No hay nada que configurar en la casa; la identidad la pone la red</td><td>Si se mueve la fibra a otro puerto o cambia el número de ONT, la identidad cambia</td></tr><tr><td><b>La ONT</b></td><td><code>ADSL-Agent-Remote-Id</code>, el número de serie</td><td>Si se mueve la fibra, la ONT sigue siendo la misma</td><td>Si se reemplaza la ONT, la identidad cambia</td></tr></tbody></table></div><p>En Las Acacias, Fibra Ejemplo reconoce por la línea, y por eso la cuenta RADIUS de cada casa es <code>OLT-NORTE-1 xpon 0/5/3:N</code>. En los barrios antiguos con PPPoE, reconoce por usuario y clave, <b>y además</b> ata cada cuenta a su línea cuando la conoce: si la cuenta <code>jgomez@fibraejemplo</code> aparece desde otro circuito, el servidor la rechaza, porque una clave copiada en otra casa no debería servir.</p><p>Ninguna opción es gratis. El caso que más se repite es el de un cambio en campo que no llega a la base: un técnico reemplaza una ONT o la mueve a otra posición del puerto, el gestor de OLT lo registra, pero nadie actualiza la fila en la base de suscriptores. La siguiente vez que la casa se conecta, el circuito o el número de serie ya no son los que la base conoce, y el servidor contesta <b>Access-Reject</b> (acceso rechazado) a una casa que está al día. El curso <a href="https://aaramirez.github.io/gestores-de-olt/temario.html" target="_blank" rel="noopener">Gestores de OLT</a> cuenta uno de esos casos, el de la casa 196 de Las Acacias, desde el lado de la OLT.</p><p>Fíjate también en lo que el servidor <b>no</b> decide aquí. Si la línea es de Marcos y Marcos está en mora, la casa está bien reconocida: no se la rechaza, se la acepta con el perfil <code>SUSPENDIDO</code>, para que pueda llegar al portal de pago. El Access-Reject es para lo que no se reconoce o no debe entrar: una línea que no es de nadie, una clave equivocada, una cuenta dada de baja.</p><p>Ahora contesta tú.</p></div><div class="lab" id="03-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Responde como servidor RADIUS del operador</h3></div><p class="hint">Llegan, uno por uno, los pedidos de seis casas de Las Acacias. Mira qué trae cada Access-Request, búscalo en la base por su línea y decide: rechazar, o aceptar con <code>PLAN-200</code>, <code>PLAN-500</code> o <code>SUSPENDIDO</code>. Mira los atributos que le devuelves al BNG, qué vive la casa y si contestaste como un servidor bien configurado.</p><style>
+[id="03-lab-1"] .a3a-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+[id="03-lab-1"] .a3a-card{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:10px 12px;display:grid;gap:6px;min-width:0;align-content:start}
+[id="03-lab-1"] .a3a-card h4{margin:0;font:700 .78rem var(--f-display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+[id="03-lab-1"] pre{margin:0;font:500 .8rem/1.5 var(--f-mono);white-space:pre-wrap;word-break:break-word}
+[id="03-lab-1"] .a3a-hit{color:var(--good);font-weight:700}
+[id="03-lab-1"] .a3a-miss{color:var(--warm);font-weight:700}
+[id="03-lab-1"] .a3a-prog{font:600 .84rem var(--f-display);color:var(--muted)}
+</style>
+<p class="a3a-prog" id="a3a-prog"></p>
+<div class="a3a-grid">
+  <div class="a3a-card"><h4>Llega del BNG</h4><pre id="a3a-req"></pre></div>
+  <div class="a3a-card"><h4>La base, buscando por la línea</h4><pre id="a3a-base"></pre></div>
+</div>
+<div class="btns" role="group" aria-label="Tu respuesta" id="a3a-btns">
+  <button type="button" data-r="reject">Rechazar</button>
+  <button type="button" data-r="PLAN-200">Aceptar con PLAN-200</button>
+  <button type="button" data-r="PLAN-500">Aceptar con PLAN-500</button>
+  <button type="button" data-r="SUSPENDIDO">Aceptar con SUSPENDIDO</button>
+  <button type="button" data-r="cache">Repetir la respuesta guardada</button>
+</div>
+<div class="a3a-grid" id="a3a-res" hidden>
+  <div class="a3a-card"><h4>Lo que le devuelves a BNG-NORTE-1</h4><pre id="a3a-resp"></pre></div>
+  <div class="a3a-card"><h4>Lo que vive la casa</h4><pre id="a3a-vive"></pre></div>
+</div>
+<div class="readout texto" id="a3a-out" aria-live="polite"></div>
+<div class="btns"><button type="button" id="a3a-sig" class="primary">Siguiente pedido →</button><button type="button" id="a3a-rei">Empezar de nuevo</button></div></div></section>
+<section><h2>El Access-Accept que espera el BNG</h2><div class="prose"><p>Si la casa es clienta, el servidor contesta <b>Access-Accept</b> (acceso aceptado) con los atributos que el BNG necesita para armar la sesión. Esta es la respuesta real del servidor del proyecto para Elena:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">Access-Accept (id 37)   radius-1 -&gt; BNG-NORTE-1</span>
+<span class="ln">  Message-Authenticator = (firma de 16 bytes)</span>
+<span class="ln">  Framed-Pool           = "ACACIAS-CGN"</span>
+<span class="ln">  Delegated-IPv6-Prefix = 2001:db8:1200:3100::/56</span>
+<span class="ln">  Framed-IPv6-Pool      = "NORTE1-WAN6"</span>
+<span class="ln">  X-Perfil-Servicio     = "PLAN-200"</span>
+<span class="ln">  Acct-Interim-Interval = 900</span>
+<span class="ln">  Class                 = "cli=48211;plan=200"</span>
+<span class="ln">  X-Grupo-NAT           = "CGNAT-RESIDENCIAL"</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Lo que el BNG espera se agrupa en cuatro familias:</p><p><b>La dirección.</b> O un pool, o una dirección exacta. <code>Framed-Pool</code> le dice de qué pool propio sacarla: el nombre tiene que existir en la configuración del BNG. <code>Framed-IP-Address</code> le da una dirección fija, como las de <code>198.51.100.0/25</code>, y solo va para quien la contrató; es un dato del cliente, no del pool. Para IPv6, <code>Delegated-IPv6-Prefix</code> le entrega a la casa un bloque propio y <code>Framed-IPv6-Pool</code> dice de dónde sacar la dirección del enlace.</p><p><b>El plan.</b> El perfil de velocidad, por nombre. Aquí aparece la marca: <code>BNG-NORTE-1</code> es de la marca X, que lo recibe en su atributo propio <code>X-Perfil-Servicio</code>. Otra marca lo pediría de otra forma, y de eso trata el capítulo siguiente. Lo mismo vale para el grupo de CGNAT, <code>X-Grupo-NAT</code>.</p><p><b>La VLAN.</b> En una sesión residencial, la VLAN <b>no viene en la respuesta</b>: la sesión ya llegó por la S-VLAN 2010 y la C-VLAN 1301, y eso es parte de su identidad. Hay casos en que RADIUS sí decide algo de ese estilo, por ejemplo poner a una empresa en un contexto de enrutamiento propio (una <b>VRF</b>, <i>Virtual Routing and Forwarding</i>, tabla de enrutamiento virtual), pero se hace con atributos de fabricante y es raro en una red de hogares. Si el servidor manda una VLAN que no corresponde, el BNG la ignora o rechaza la sesión, según la marca.</p><p><b>Los tiempos.</b> <code>Acct-Interim-Interval = 900</code> pide un aviso de contabilidad cada quince minutos (<a href="https://www.rfc-editor.org/rfc/rfc2869" target="_blank" rel="noopener">RFC 2869</a>). <code>Session-Timeout</code>, si viene, es la duración máxima de la sesión en segundos: no se manda a Elena, pero sí a un cliente de prepago o en prueba, para que la sesión venza sola. <code>Idle-Timeout</code> cerraría la sesión tras un rato sin tráfico; en fibra casi nunca se usa.</p><p>Y una nota para después: <code>Class</code> es un texto que el BNG no interpreta y devuelve tal cual en cada registro de contabilidad. El servidor pone ahí el número de cliente y el plan, para que quien procese la contabilidad sepa de quién es sin volver a buscar.</p></div><div class="lab" id="03-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Arma el Access-Accept del plan de 500 Mbps</h3></div><p class="hint">Elige el plan, la dirección, la VLAN y los tiempos de la respuesta para la casa de Carmen. Mira los bytes que salen hacia el BNG, atributo por atributo, y lo que el BNG aplica a la sesión: velocidad, dirección, VLAN y cuánto dura. Prueba con un perfil o un pool que el BNG no tiene configurado.</p><style>
+[id="03-lab-2"] .a3b-hex{font:500 .8rem/1.9 var(--f-mono);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;word-break:break-all}
+[id="03-lab-2"] .a3b-hex span{padding:1px 3px;border-radius:3px;margin-right:2px}
+[id="03-lab-2"] .a3b-h{background:var(--grid)}
+[id="03-lab-2"] .a3b-k0{background:var(--c-tra-s);color:var(--c-tra)}
+[id="03-lab-2"] .a3b-k1{background:var(--c-red-s);color:var(--c-red)}
+[id="03-lab-2"] .a3b-k2{background:var(--c-apl-s);color:var(--c-apl)}
+[id="03-lab-2"] .a3b-k3{background:var(--c-enl-s);color:var(--c-enl)}
+[id="03-lab-2"] .a3b-k4{background:var(--c-fis-s);color:var(--c-fis)}
+[id="03-lab-2"] .a3b-k5{background:var(--accent-soft);color:var(--accent)}
+[id="03-lab-2"] table{width:100%;border-collapse:collapse;font:500 .84rem var(--f-display)}
+[id="03-lab-2"] td,[id="03-lab-2"] th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+[id="03-lab-2"] td code{font-size:.8rem}
+[id="03-lab-2"] .a3b-mal{color:var(--warm);font-weight:700}
+[id="03-lab-2"] .a3b-ok{color:var(--good);font-weight:700}
+</style>
+<div class="opciones">
+  <label>Perfil (X-Perfil-Servicio)<select id="a3b-plan"><option value="PLAN-500" selected>PLAN-500</option><option value="PLAN-200">PLAN-200</option><option value="SUSPENDIDO">SUSPENDIDO</option><option value="PLAN-750">PLAN-750 (no existe en el BNG)</option></select></label>
+  <label>Dirección<select id="a3b-dir"><option value="pool" selected>Framed-Pool = ACACIAS-CGN</option><option value="fija">Framed-IP-Address = 198.51.100.40 (IP fija)</option><option value="otro">Framed-Pool = PINOS-CGN (de otro BNG)</option></select></label>
+  <label>VLAN<select id="a3b-vlan"><option value="no" selected>ninguna (la pone la línea)</option><option value="1305">Tunnel-Private-Group-Id = 1305</option><option value="1400">Tunnel-Private-Group-Id = 1400</option></select></label>
+  <label>Duración (Session-Timeout)<select id="a3b-st"><option value="0" selected>sin límite</option><option value="86400">86 400 s (un día de prepago)</option><option value="604800">604 800 s (una semana de prueba)</option></select></label>
+  <label>Avisos de contabilidad<select id="a3b-ai"><option value="900" selected>cada 900 s</option><option value="300">cada 300 s</option><option value="0">sin avisos intermedios</option></select></label>
+</div>
+<div class="a3b-hex" id="a3b-hex" aria-label="Bytes del Access-Accept"></div>
+<div class="tbl"><table><thead><tr><th>Atributo</th><th>Bytes</th><th>Qué hace BNG-NORTE-1 con él</th></tr></thead><tbody id="a3b-tb"></tbody></table></div>
+<div class="readout texto" id="a3b-out" aria-live="polite"></div>
+<p class="hint">La cabecera y las dos firmas se muestran como «··» porque dependen del secreto y del pedido. El resto son los bytes exactos de cada atributo, los mismos que arma pyrad.</p></div></section>
+<section><h2>Un servidor en Python con una biblioteca pública</h2><div class="prose"><p>Nada de esto hay que programarlo byte por byte. <b>pyrad</b> es una biblioteca pública de Python que arma y lee paquetes RADIUS a partir de un <b>diccionario</b> (<i>dictionary</i>), un archivo de texto que dice qué número y qué tipo tiene cada atributo. Con ella, un servidor que reconoce casas por su línea y contesta con su perfil cabe en una pantalla:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import asyncio</span>
+<span class="ln">from pyrad import dictionary, packet</span>
+<span class="ln">from pyrad.server import RemoteHost</span>
+<span class="ln">from pyrad.server_async import ServerAsync</span>
+<span class="ln"></span>
+<span class="ln"># La base de suscriptores, reducida a un diccionario de Python</span>
+<span class="ln">SUSCRIPTORES = {</span>
+<span class="ln">    "OLT-NORTE-1 xpon 0/5/3:1": {"plan": "PLAN-200", "estado": "activo"},</span>
+<span class="ln">    "OLT-NORTE-1 xpon 0/5/0:27": {"plan": "PLAN-500", "estado": "suspendido"},</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">class ServidorMinimo(ServerAsync):</span>
+<span class="ln">    def handle_auth_packet(self, protocol, pkt, addr):</span>
+<span class="ln">        linea = pkt["User-Name"][0]</span>
+<span class="ln">        cliente = SUSCRIPTORES.get(linea)</span>
+<span class="ln">        if cliente is None:</span>
+<span class="ln">            respuesta = self.CreateReplyPacket(pkt, **{"Reply-Message": "línea desconocida"})</span>
+<span class="ln">            respuesta.code = packet.AccessReject</span>
+<span class="ln">        else:</span>
+<span class="ln">            perfil = "SUSPENDIDO" if cliente["estado"] == "suspendido" else cliente["plan"]</span>
+<span class="ln">            respuesta = self.CreateReplyPacket(pkt, **{</span>
+<span class="ln">                "Framed-Pool": "ACACIAS-CGN",</span>
+<span class="ln">                "X-Perfil-Servicio": perfil,</span>
+<span class="ln">                "Acct-Interim-Interval": 900,</span>
+<span class="ln">            })</span>
+<span class="ln">            respuesta.code = packet.AccessAccept</span>
+<span class="ln">        protocol.send_response(respuesta, addr)</span>
+<span class="ln"></span>
+<span class="ln">    def handle_acct_packet(self, protocol, pkt, addr):</span>
+<span class="ln">        protocol.send_response(self.CreateReplyPacket(pkt), addr)</span>
+<span class="ln"></span>
+<span class="ln">    def handle_coa_packet(self, protocol, pkt, addr):</span>
+<span class="ln">        pass  # este servidor no recibe CoA: los recibe el BNG</span>
+<span class="ln"></span>
+<span class="ln">    def handle_disconnect_packet(self, protocol, pkt, addr):</span>
+<span class="ln">        pass</span>
+<span class="ln"></span>
+<span class="ln">async def main():</span>
+<span class="ln">    servidor = ServidorMinimo(</span>
+<span class="ln">        auth_port=18120, acct_port=18130,</span>
+<span class="ln">        dictionary=dictionary.Dictionary("diccionarios/dictionary", "diccionarios/dictionary.marca_x"),</span>
+<span class="ln">        hosts={"127.0.0.1": RemoteHost("127.0.0.1", b"secreto-norte-1", "BNG-NORTE-1")},</span>
+<span class="ln">    )</span>
+<span class="ln">    await servidor.initialize_transports(enable_auth=True, enable_acct=True, addresses=["127.0.0.1"])</span>
+<span class="ln">    print("escuchando en 127.0.0.1:18120 y 18130")</span>
+<span class="ln">    await asyncio.Event().wait()</span>
+<span class="ln"></span>
+<span class="ln">asyncio.run(main())</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 48 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Tres cosas para leer en ese código. <b><code>hosts</code></b> es la lista de clientes: solo los BNG que están ahí, con su secreto, reciben respuesta. <b><code>CreateReplyPacket</code></b> arma la respuesta con el mismo identificador del pedido y la firma correcta; la biblioteca, además, le agrega un <code>Message-Authenticator</code>. Y <b>la decisión cabe en tres líneas</b>: buscar la línea, elegir el perfil según el estado y contestar. El resto es transporte.</p><p>Una advertencia práctica: pyrad tiene dos servidores. El clásico, <code>pyrad.server.Server</code>, usa una función del sistema (<code>select.poll</code>) que no existe en Windows; el de este ejemplo, <code>ServerAsync</code>, usa <b>asyncio</b>, el motor de tareas concurrentes de Python, y funciona en Windows, macOS y Linux. El proyecto del curso usa pyrad solo para armar y leer paquetes, con su propio bucle de asyncio. Si quieres correr un servidor así de chico, el proyecto trae uno en <code>soluciones/cap03/servidor_minimo.py</code>, que además repite la misma respuesta ante una retransmisión: se levanta con <code>python -m soluciones.cap03.servidor_minimo</code> y escucha en el puerto 1912.</p><p>El servidor de verdad, <code>radius_servidor/servidor.py</code> en el proyecto, hace lo mismo con más cuidado, en cuatro etapas con los nombres que usa FreeRADIUS, para poder compararlos en el capítulo <a href="06-freeradius-por-dentro.html">FreeRADIUS por dentro</a>: <b>authorize</b> (busca al suscriptor en la base SQLite por la línea o por el usuario), <b>authenticate</b> (comprueba la clave PAP o CHAP, o en IPoE la clave fija y la línea), <b>post-auth</b> (según el estado y el plan arma el Access-Accept o el Reject, traduciendo el plan a la marca del BNG) y, por el otro puerto, <b>accounting</b>. Cada pedido deja una línea en pantalla y otra en un registro JSON.</p></div><figure class="fig fig-arquitectura" id="03-diagrama-4"><div class="lienzo"><svg viewBox="0 0 980 340" style="min-width:760px" role="img" aria-label="Lo que pasa dentro del servidor con cada pedido, de izquierda a derecha: el socket UDP del puerto 1812; la lista de clientes, que reconoce al BNG y elige su secreto, y descarta en silencio lo que viene de un BNG desconocido; la caché de respuestas, que reconoce una retransmisión y devuelve los mismos bytes; la verificación de la firma, que descarta lo que no trae Message-Authenticator válido; las tres etapas, authorize, que consulta la base de suscriptores, authenticate y post-auth, que consulta la tabla de traducción de la marca; y el armado de la respuesta, que vuelve por el socket y se guarda en la caché. Cada pedido deja una línea en el registro JSON.">
+  <defs>
+    <marker id="a34-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" class="fl-muted"/></marker>
+    <marker id="a34-fl-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--warm)"/></marker>
+    <marker id="a34-fl-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+  </defs>
+  
+  <rect x="14" y="80" width="112" height="70" rx="8" class="caja"/>
+  <text x="24" y="104" class="t t-b">Socket UDP</text><text x="24" y="122" class="t t-s t-m">puerto 1812</text><text x="24" y="138" class="t t-s t-m">llegan los bytes</text>
+  <rect x="144" y="80" width="124" height="70" rx="8" class="caja"/>
+  <text x="154" y="104" class="t t-b">Clientes</text><text x="154" y="122" class="t t-s t-m">¿qué BNG es?</text><text x="154" y="138" class="t t-s t-m">→ su secreto y marca</text>
+  <rect x="286" y="80" width="124" height="70" rx="8" class="caja"/>
+  <text x="296" y="104" class="t t-b">Caché</text><text x="296" y="122" class="t t-s t-m">¿ya lo contesté?</text><text x="296" y="138" class="t t-s t-m">→ mismos bytes</text>
+  <rect x="428" y="80" width="112" height="70" rx="8" class="caja"/>
+  <text x="438" y="104" class="t t-b">Firma</text><text x="438" y="122" class="t t-s t-m">Message-</text><text x="438" y="138" class="t t-s t-m">Authenticator</text>
+  <rect x="558" y="40" width="236" height="150" rx="10" class="c-apl"/>
+  <text x="570" y="60" class="t t-xs t-b k-apl">LA DECISIÓN</text>
+  <rect x="570" y="70" width="212" height="32" rx="6" class="caja"/><text x="580" y="91" class="t t-s"><tspan class="t-b">authorize</tspan> · ¿quién es?</text>
+  <rect x="570" y="110" width="212" height="32" rx="6" class="caja"/><text x="580" y="131" class="t t-s"><tspan class="t-b">authenticate</tspan> · ¿es quien dice?</text>
+  <rect x="570" y="150" width="212" height="32" rx="6" class="caja"/><text x="580" y="171" class="t t-s"><tspan class="t-b">post-auth</tspan> · ¿qué le toca?</text>
+  <rect x="812" y="80" width="154" height="70" rx="8" class="caja"/>
+  <text x="822" y="104" class="t t-b">Respuesta</text><text x="822" y="122" class="t t-s t-m">Accept o Reject,</text><text x="822" y="138" class="t t-s t-m">se guarda en la caché</text>
+
+  <g class="ln" style="stroke-width:2">
+    <line x1="126" y1="115" x2="141" y2="115" marker-end="url(#a34-fl)"/>
+    <line x1="268" y1="115" x2="283" y2="115" marker-end="url(#a34-fl)"/>
+    <line x1="410" y1="115" x2="425" y2="115" marker-end="url(#a34-fl)"/>
+    <line x1="540" y1="115" x2="555" y2="115" marker-end="url(#a34-fl)"/>
+    <line x1="794" y1="115" x2="809" y2="115" marker-end="url(#a34-fl)"/>
+  </g>
+  
+  <path d="M348 80V24H70V77" class="ln s-apl" style="stroke-width:2" marker-end="url(#a34-fl-apl)"/>
+  <text x="120" y="18" class="t t-s k-apl">retransmisión: devuelve la respuesta guardada sin decidir de nuevo</text>
+  
+  <path d="M889 150V312H70V153" class="ln" style="stroke-width:1.6" marker-end="url(#a34-fl)"/>
+  <text x="560" y="306" class="t t-s t-m">la respuesta sale por el mismo socket hacia el BNG</text>
+
+  
+  <line x1="206" y1="150" x2="206" y2="212" class="ln" style="stroke:var(--warm);stroke-width:2" marker-end="url(#a34-fl-w)"/>
+  <rect x="144" y="214" width="124" height="54" rx="8" class="caja" style="stroke:var(--warm);stroke-width:2"/>
+  <text x="154" y="236" class="t t-s k-warm t-b">BNG desconocido:</text><text x="154" y="254" class="t t-s">descarta, no contesta</text>
+  <line x1="484" y1="150" x2="484" y2="212" class="ln" style="stroke:var(--warm);stroke-width:2" marker-end="url(#a34-fl-w)"/>
+  <rect x="418" y="214" width="132" height="54" rx="8" class="caja" style="stroke:var(--warm);stroke-width:2"/>
+  <text x="428" y="236" class="t t-s k-warm t-b">firma mala o sin ella:</text><text x="428" y="254" class="t t-s">descarta, no contesta</text>
+
+  
+  <rect x="570" y="214" width="100" height="54" rx="8" class="caja"/>
+  <text x="580" y="236" class="t t-s t-b">Base de</text><text x="580" y="254" class="t t-s t-b">suscriptores</text>
+  <rect x="682" y="214" width="112" height="54" rx="8" class="caja"/>
+  <text x="692" y="236" class="t t-s t-b">Traducción</text><text x="692" y="254" class="t t-s t-m">plan → marca</text>
+  <path d="M570 86H563V241H567" class="ln ln-d" style="stroke-width:1.6" marker-end="url(#a34-fl)"/>
+  <line x1="738" y1="182" x2="738" y2="211" class="ln ln-d" style="stroke-width:1.6" marker-end="url(#a34-fl)"/>
+  <text x="14" y="334" class="t t-s t-m">Cada pedido, descartado o contestado, deja una línea en el registro JSON (registros/radius-1.jsonl).</text>
+</svg></div><figcaption><b>Lo que pasa dentro del servidor con cada pedido.</b> De izquierda a derecha, una cadena de cajas: el socket UDP del puerto 1812; la lista de clientes, que reconoce al BNG y elige su secreto (si no lo conoce, el paquete se descarta en silencio); la caché de respuestas recientes, que detecta las retransmisiones y devuelve la misma respuesta; la verificación de la firma; las tres etapas (authorize, que consulta la base de suscriptores; authenticate; post-auth, que consulta la tabla de traducción de la marca); y el armado de la respuesta, que vuelve por el mismo socket y se guarda en la caché. Debajo, el registro JSON que deja cada pedido. Las cajas que descartan sin contestar están marcadas en naranja.</figcaption></figure><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Pregúntale al servidor del curso como lo haría un BNG</h3></div><p>Vas a levantar el servidor RADIUS del proyecto con todo el detalle a la vista y mandarle cinco pedidos: la casa de Elena, una línea que no es de nadie, una cuenta PPPoE desde una línea que no es la suya, un pedido firmado con el secreto de otro BNG y una retransmisión. Necesitas el proyecto instalado (práctica del capítulo 2). En una terminal, con el entorno activado:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m radius_servidor init --borrar</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor -v --auth 1812 --acct 1813</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En otra terminal, en la misma carpeta y con el entorno activado:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m herramientas.radclient auth --linea "OLT-NORTE-1 xpon 0/5/3:1"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient auth --linea "OLT-NORTE-1 xpon 0/5/3:63"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient auth --usuario jgomez@fibraejemplo --clave gomez-2024 --chap --circuito "OLT-NORTE-1 xpon 0/5/3:2"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient auth --linea "OLT-NORTE-1 xpon 0/5/3:1" --secreto secreto-norte-2</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient auth --linea "OLT-NORTE-1 xpon 0/5/3:1" --repetir</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Con el primero, compara el pedido y la respuesta con los de este capítulo, y lee en la primera terminal las tres etapas que recorrió.</span></li><li><span>Con el segundo y el tercero, mira el motivo de cada Access-Reject en <code>Reply-Message</code> y en la etapa donde se decidió.</span></li><li><span>Con el cuarto, mira qué escribe cada terminal.</span></li><li><span>Con el quinto, mira la última línea de la salida.</span></li></ol><p><b>Qué observar:</b> Elena recibe su Access-Accept con <code>PLAN-200</code>, y la línea <code>0/5/3:63</code> un Reject en la etapa <code>authorize</code>, porque no está en la base. La cuenta <code>jgomez@fibraejemplo</code> tiene la clave correcta, pero el servidor la rechaza en <code>authenticate</code> porque está atada a la línea <code>OLT-NORTE-2 xpon 0/1/2:7</code>. Con el secreto de <code>BNG-NORTE-2</code>, el servidor descarta el pedido sin contestar y el cliente lo intenta tres veces, con los mismos bytes, antes de rendirse: desde el lado del BNG, un secreto equivocado se ve igual que un servidor caído. La retransmisión recibe la misma respuesta, byte por byte, y el servidor avisa que no volvió a decidir.</p></div></section>
+<section><h2>Varios BNG, un servidor: un cliente RADIUS y un secreto por cada BNG</h2><div class="prose"><p><code>radius-1</code> no atiende a un BNG sino a varios: <code>BNG-NORTE-1</code>, <code>BNG-NORTE-2</code> y, en el proyecto, <code>BNG-SUR-1</code>, de otra marca. Para el servidor, cada uno es un <b>cliente RADIUS</b> distinto, con tres datos propios: su dirección, su secreto y su marca.</p><p><b>Un secreto por BNG, nunca el mismo.</b> En el proyecto, <code>BNG-NORTE-1</code> usa <code>secreto-norte-1</code> y <code>BNG-NORTE-2</code>, <code>secreto-norte-2</code>. Si todos compartieran uno, robar la configuración de un equipo daría la llave de todos, y rotarlo obligaría a cambiar todos los BNG en la misma noche. Con uno por equipo, se rota de a uno. Dónde se guardan y cómo se rotan es tema del capítulo <a href="14-seguridad.html">Seguridad</a>; aquí basta con que el código nunca los tenga escritos: en el proyecto viven en un archivo aparte, <code>secretos.yaml</code>, y se pueden reemplazar con variables de entorno.</p><p><b>Cómo se reconoce al cliente.</b> La norma reconoce al cliente por la dirección de origen del paquete, y así debe hacerse en producción: un <code>NAS-Identifier</code> lo puede escribir cualquiera. En tu computadora, en cambio, todos los BNG simulados salen de <code>127.0.0.1</code>, así que el servidor del proyecto los distingue por su <code>NAS-Identifier</code> y verifica la firma con el secreto de ese BNG. Es un atajo de laboratorio, y el código lo dice.</p><p><b>La marca viaja con el cliente.</b> El servidor sabe que <code>BNG-NORTE-1</code> es de la marca X y <code>BNG-SUR-1</code> de la marca Y porque lo dice su inventario, <code>inventario.yaml</code>. Con eso elige cómo traducir el plan, y por eso la misma casa recibe atributos distintos según qué BNG pregunte.</p><p><b>La firma, exigida.</b> Además del secreto, el servidor del proyecto exige el atributo <code>Message-Authenticator</code> (<a href="https://www.rfc-editor.org/rfc/rfc2869" target="_blank" rel="noopener">RFC 2869</a>) en cada Access-Request y descarta los que no lo traen. Es la defensa recomendada contra Blast-RADIUS, el ataque publicado en 2024 que permite falsificar respuestas cuando ese atributo falta. El ataque y sus detalles están en <a href="https://aaramirez.github.io/radius-y-aaa/temario.html" target="_blank" rel="noopener">RADIUS y AAA</a>; cómo comprobar que cada BNG de la flota lo manda, en el capítulo <a href="14-seguridad.html">Seguridad</a>.</p></div></section>
+<section><h2>Retransmisiones del BNG y respuestas repetidas: responder igual al mismo pedido</h2><div class="prose"><p>UDP no garantiza la entrega. Si el BNG no recibe respuesta en unos segundos, <b>retransmite</b> (<i>retransmits</i>): manda el mismo pedido otra vez, con el mismo identificador y el mismo autenticador. Después de unos intentos, prueba con el otro servidor.</p><p>Eso le plantea al servidor un problema sutil. Una retransmisión puede llegar porque se perdió el pedido, y entonces es la primera vez que el servidor lo ve; o porque se perdió la <b>respuesta</b>, y entonces el servidor ya decidió y contestó. En el segundo caso, el servidor <b>no debe volver a decidir</b>. Si entre la primera respuesta y la retransmisión la base cambió, por ejemplo porque el servicio de órdenes suspendió al cliente en ese segundo, el servidor contestaría dos cosas distintas al mismo pedido, y el BNG podría quedarse con cualquiera de las dos. Peor, en la contabilidad, un registro repetido tratado como nuevo se guardaría dos veces.</p><p>La regla, recomendada en la <b><a href="https://www.rfc-editor.org/rfc/rfc5080" target="_blank" rel="noopener">RFC 5080</a></b>, es simple: <b>el mismo pedido recibe la misma respuesta</b>. El servidor reconoce un pedido repetido por tres datos (de dónde vino, su identificador y su autenticador), guarda cada respuesta unos segundos y, si llega el mismo pedido, devuelve los mismos bytes sin pasar por la base. El servidor del proyecto las guarda 30 segundos, más de lo que cualquier BNG insiste.</p></div><figure class="fig fig-flujo" id="03-diagrama-1"><div class="lienzo"><svg viewBox="0 0 1000 440" style="min-width:760px" role="img" aria-label="Una respuesta perdida y su retransmisión: BNG-NORTE-1 manda el Access-Request de la casa 14 con identificador 37; radius-1 busca la línea en la base de suscriptores y contesta Access-Accept, que se pierde en la red, y guarda la respuesta en su caché; a los tres segundos el BNG retransmite el mismo pedido, con el mismo identificador y el mismo autenticador; el servidor lo encuentra en la caché y devuelve los mismos bytes sin consultar la base. A la derecha, el caso que se evita: si volviera a decidir y la base hubiera cambiado, el mismo pedido tendría dos respuestas distintas.">
+  <defs>
+    <marker id="a31-fl-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+    <marker id="a31-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" class="fl-muted"/></marker>
+  </defs>
+  <rect x="40" y="16" width="160" height="50" rx="10" class="caja"/><text x="52" y="38" class="t t-b t-mono">BNG-NORTE-1</text><text x="52" y="56" class="t t-s t-m">espera 3 s y repite</text>
+  <rect x="330" y="16" width="180" height="50" rx="10" class="c-apl"/><text x="342" y="38" class="t t-b t-mono">radius-1</text><text x="342" y="56" class="t t-s">con caché de respuestas</text>
+  <rect x="620" y="16" width="160" height="50" rx="10" class="caja"/><text x="632" y="38" class="t t-b">Base de</text><text x="632" y="56" class="t t-b">suscriptores</text>
+  <line x1="120" y1="66" x2="120" y2="400" class="vida"/>
+  <line x1="420" y1="66" x2="420" y2="400" class="vida"/>
+  <line x1="700" y1="66" x2="700" y2="400" class="vida"/>
+
+  <line x1="120" y1="112" x2="418" y2="114" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a31-fl-apl)"/>
+  <text x="128" y="90" class="t t-s">① Access-Request · id 37</text><text x="128" y="105" class="t t-s t-mono t-m">autenticador 9f 31 … c2</text>
+
+  <line x1="420" y1="146" x2="698" y2="148" class="ln" style="stroke-width:2" marker-end="url(#a31-fl)"/>
+  <text x="428" y="139" class="t t-s">② busca la línea 0/5/3:1</text>
+  <line x1="700" y1="172" x2="422" y2="174" class="ln ln-d" style="stroke-width:2" marker-end="url(#a31-fl)"/>
+  <text x="520" y="166" class="t t-s t-m">Elena · PLAN-200 · activo</text>
+
+  <line x1="420" y1="214" x2="230" y2="216" class="ln s-apl" style="stroke-width:2.2"/>
+  <text x="214" y="221" class="t t-b k-warm">✕</text>
+  <text x="250" y="206" class="t t-s">③ Access-Accept · id 37</text>
+  <text x="240" y="236" class="t t-s k-warm">se pierde en la red</text>
+  <rect x="428" y="226" width="170" height="28" rx="6" class="caja"/>
+  <text x="438" y="245" class="t t-s">guarda en la caché (30 s)</text>
+
+  <line x1="120" y1="294" x2="418" y2="296" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a31-fl-apl)"/>
+  <text x="128" y="272" class="t t-s">④ el mismo pedido: id 37</text><text x="128" y="287" class="t t-s t-mono t-m">autenticador 9f 31 … c2</text>
+  <line x1="420" y1="350" x2="122" y2="352" class="ln s-apl" style="stroke-width:2.4" marker-end="url(#a31-fl-apl)"/>
+  <text x="140" y="328" class="t t-s">⑤ los mismos bytes del ③</text><text x="140" y="343" class="t t-s t-m">sin consultar la base</text>
+  <text x="490" y="352" class="t t-s t-m">(la base no se toca)</text>
+
+  <rect x="800" y="150" width="190" height="160" rx="10" class="caja" style="stroke:var(--warm);stroke-dasharray:5 4"/>
+  <text x="812" y="172" class="t t-xs t-b k-warm">LO QUE SE EVITA</text>
+  <text x="812" y="194" class="t t-s">Si el servidor volviera</text>
+  <text x="812" y="210" class="t t-s">a decidir en ④ y entre</text>
+  <text x="812" y="226" class="t t-s">③ y ④ Elena hubiera</text>
+  <text x="812" y="242" class="t t-s">pasado a suspendida,</text>
+  <text x="812" y="258" class="t t-s">el mismo pedido tendría</text>
+  <text x="812" y="274" class="t t-s">dos respuestas distintas.</text>
+  <text x="430" y="428" text-anchor="middle" class="t t-s t-m">El mismo pedido recibe la misma respuesta (RFC 5080).</text>
+</svg></div><figcaption><b>Una respuesta perdida y su retransmisión.</b> Tres participantes: <code>BNG-NORTE-1</code>, <code>radius-1</code> con su caché de respuestas, y la base de suscriptores; el tiempo corre hacia abajo. ① El BNG manda el Access-Request de la casa 14 con identificador 37. ② El servidor busca la línea en la base y ③ contesta Access-Accept, que se pierde en la red; a la vez guarda la respuesta en la caché. ④ A los tres segundos, el BNG retransmite el mismo pedido, con el mismo identificador y el mismo autenticador. ⑤ El servidor lo encuentra en la caché y devuelve los mismos bytes sin consultar la base. A la derecha, el caso que se evita: si el servidor volviera a decidir y la base hubiera cambiado en el medio, el mismo pedido tendría dos respuestas distintas.</figcaption></figure><div class="prose"><p>La caché tiene un costo, y conviene saberlo: si en esos 30 segundos el estado del cliente cambia, la retransmisión recibe la respuesta vieja. No es un problema, porque es la misma respuesta que el BNG debería haber recibido la primera vez; el cambio llegará por un CoA o en la próxima sesión.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Encuentra una retransmisión en una captura pública</h3></div><p>El wiki de Wireshark, el analizador de tráfico gratuito, publica capturas de ejemplo. Vas a descargar una con tráfico RADIUS y buscar en ella respuestas, rechazos y un pedido repetido. Necesitas <b>Wireshark</b> instalado (es gratuito, para Windows, macOS y Linux); no capturas nada de tu red, solo abres un archivo.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -L -o radius_localhost.pcapng https://wiki.wireshark.org/uploads/__moin_import__/attachments/SampleCaptures/radius_localhost.pcapng</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -L -o radius_localhost.pcapng https://wiki.wireshark.org/uploads/__moin_import__/attachments/SampleCaptures/radius_localhost.pcapng</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Abre el archivo en Wireshark y escribe el filtro <code>radius</code>. Son 19 paquetes entre un cliente y un servidor en la misma máquina.</span></li><li><span>Filtra <code>radius.code == 2</code> para ver los Access-Accept y abre uno: busca <code>Framed-IP-Address</code>, <code>Service-Type</code> y <code>Framed-Protocol</code>.</span></li><li><span>Filtra <code>radius.code == 3</code> para ver los Access-Reject y fíjate en el largo de cada uno.</span></li><li><span>Filtra <code>radius.id == 184</code> y compara los paquetes que aparecen: el identificador, el autenticador y la hora.</span></li></ol><p><b>Qué observar:</b> los Accept traen la dirección y el tipo de servicio, como los de un BNG; uno de los Reject mide 20 bytes, solo la cabecera, sin ningún atributo que explique el motivo. Con el identificador 184 aparecen tres pedidos idénticos, con el mismo autenticador, separados por unos segundos y sin ninguna respuesta: es un cliente que retransmite porque el servidor no contesta. Un servidor que hubiera contestado al tercero tendría que haber contestado lo mismo que al primero. La captura usa un usuario y una clave, como una sesión PPPoE, no una línea.</p></div><div class="caso"><b>Un caso real</b><p>Un operador FTTH de la región migró sus sesiones de PPPoE a IPoE barrio por barrio. En el primer barrio, el servidor RADIUS reconocía a las casas por el identificador de circuito, tal como lo mandaba la OLT de una marca. Al pasar al segundo barrio, con OLT de otra marca, la mitad de las casas no conectaba: esa OLT escribía el circuito con otro formato, con barras donde la primera usaba dos puntos, y ninguna línea coincidía con la base. Lo resolvieron con una función de normalización en el servidor, que convierte cualquier formato de circuito a uno solo antes de buscar, y con una prueba por marca de OLT en la tubería. La lección: el identificador de la línea es un texto que escribe un equipo de un fabricante; el servidor no debe asumir su forma, sino normalizarla y probarla.</p></div><div class="ml"><b>En la práctica</b><p>Cuando una casa «tiene luz pero no navega», los registros del servidor RADIUS dicen mucho en una línea. Si no hay ningún pedido de esa línea, el problema está antes: la OLT, la ONT o el BNG. Si hay pedidos y ninguna respuesta, el BNG probablemente tiene un secreto equivocado o el servidor lo está descartando. Si hay un Access-Reject, el motivo dice qué buscar: una línea desconocida suele ser un cambio en campo que no llegó a la base. Y si hay un Access-Accept, el servidor hizo su trabajo y hay que mirar la sesión en el BNG.</p></div><div class="prose"><p>La frase que Ramiro escribe en el README del servidor resume el capítulo: <b>el servidor RADIUS del operador traduce «esta línea es de este cliente con este plan» en los atributos que el BNG entiende.</b></p></div><div class="quiz"><h3>Pruébate</h3><details><summary>En una sesión IPoE de Las Acacias no hay usuario ni clave. ¿De dónde sale la identidad que llega al servidor?</summary><p>De la opción 82 que la OLT agrega al pedido DHCP de la ONT: el identificador de circuito (la línea) y el identificador remoto (el número de serie de la ONT). El BNG los copia a <code>ADSL-Agent-Circuit-Id</code> y <code>ADSL-Agent-Remote-Id</code>, y usa el circuito también como <code>User-Name</code>.</p></details><details><summary>¿Qué tres datos del paquete usa el servidor para reconocer una retransmisión, y qué hace cuando la reconoce?</summary><p>La dirección de origen, el identificador y el autenticador del pedido. Devuelve la misma respuesta que guardó, byte por byte, sin volver a consultar la base ni decidir de nuevo.</p></details><details><summary>Un BNG nuevo se configuró con un secreto equivocado. ¿Qué ve el BNG y qué ve el servidor?</summary><p>El servidor descarta los pedidos sin contestar, porque la firma no coincide. El BNG no recibe respuesta, reintenta y termina creyendo que el servidor está caído.</p></details><details><summary>¿Por qué el Access-Accept de una casa residencial no lleva la VLAN?</summary><p>Porque la sesión ya llegó por su S-VLAN y su C-VLAN, que son parte de su identidad. RADIUS decide el plan, la dirección y los tiempos, no la VLAN por la que entra la casa.</p></details><details><summary>¿Qué gana un operador al atar cada cuenta PPPoE a su línea, y qué pierde?</summary><p>Gana que una clave copiada no funcione en otra casa. Pierde comodidad: si el cliente se muda o la fibra cambia de puerto, hay que actualizar la línea en la base o la cuenta deja de funcionar.</p></details><details><summary>En el Access-Accept de Elena, <code>Framed-Pool</code> mide 13 bytes. ¿De dónde sale ese número?</summary><p>Dos bytes de cabecera (tipo 88 y largo) más las 11 letras de <code>ACACIAS-CGN</code>.</p></details></div><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Cómo oculta RADIUS la clave del usuario en <code>User-Password</code> y por qué ese método se considera débil hoy?<small>Pista: busca «RADIUS User-Password MD5 hiding <a href="https://www.rfc-editor.org/rfc/rfc2865" target="_blank" rel="noopener">RFC 2865</a> section 5.2».</small></li><li>¿Qué es el agente intermedio de PPPoE (<i>PPPoE Intermediate Agent</i>) y cómo agrega la OLT la identificación de la línea a una sesión PPPoE?<small>Pista: busca «PPPoE intermediate agent TR-101 vendor-specific tag».</small></li><li>¿Qué es HMAC-MD5, la función que firma el <code>Message-Authenticator</code>, y en qué se diferencia de un MD5 simple?<small>Pista: busca «HMAC <a href="https://www.rfc-editor.org/rfc/rfc2104" target="_blank" rel="noopener">RFC 2104</a>».</small></li><li>¿Qué es asyncio en Python y en qué se diferencia de usar un hilo por pedido?<small>Pista: busca «Python asyncio event loop vs threads».</small></li><li>¿Por qué las direcciones MAC de los ejemplos empiezan con <code>00:00:5e:00:53</code> y quién reservó ese bloque?<small>Pista: busca «<a href="https://www.rfc-editor.org/rfc/rfc7042" target="_blank" rel="noopener">RFC 7042</a> documentation MAC addresses».</small></li></ol></div><div class="vids"><span>Para saber más</span><a class="vid" href="https://aaramirez.github.io/radius-y-aaa/temario.html" target="_blank" rel="noopener">RADIUS y AAA: el protocolo a fondo, del paquete a RadSec <small>curso</small></a><a class="vid" href="https://www.rfc-editor.org/rfc/rfc2865" target="_blank" rel="noopener">RFC 2865: Remote Authentication Dial In User Service (inglés) <small>norma</small></a><a class="vid" href="https://www.rfc-editor.org/rfc/rfc5080" target="_blank" rel="noopener">RFC 5080: problemas comunes de las implementaciones de RADIUS, con la detección de duplicados (inglés) <small>norma</small></a><a class="vid" href="https://www.rfc-editor.org/rfc/rfc3046" target="_blank" rel="noopener">RFC 3046: la opción 82 de DHCP, información del agente de retransmisión (inglés) <small>norma</small></a><a class="vid" href="https://github.com/pyradius/pyrad" target="_blank" rel="noopener">pyrad: biblioteca RADIUS para Python, en GitHub (inglés) <small>herramienta</small></a><a class="vid" href="https://aaramirez.github.io/bng/05-radius.html" target="_blank" rel="noopener">BNG, capítulo «RADIUS a fondo»: la misma conversación vista desde el BNG <small>lectura</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const POR='http://pagos.fibraejemplo.example/portal';
+  const req=(id,l,r,mac,vlan,extra)=>'Access-Request (id '+id+')\n  User-Name = "'+l+'"\n  NAS-Identifier = "BNG-NORTE-1"\n  NAS-Port-Id = "lag-1:2010.'+vlan+'"\n  ADSL-Agent-Circuit-Id = "'+l+'"\n  ADSL-Agent-Remote-Id = "'+r+'"\n  Calling-Station-Id = "'+mac+'"'+(extra||'');
+  const C=[
+    {n:'Casa 14 (Elena)',q:req(37,'OLT-NORTE-1 xpon 0/5/3:1','EJMP0001A2B3','00:00:5e:00:53:4b',1301),
+     b:'<span class="a3a-hit">encontrada</span>\n  cliente 48211 · Elena Paredes\n  plan PLAN-200 · estado activo',ok:'PLAN-200',
+     vive:{'PLAN-200':'Navega a 200/100 Mbps. Todo normal.'},
+     por:'Está al día con Hogar 200: Access-Accept con su plan.'},
+    {n:'Casa 214 (Carmen)',q:req(142,'OLT-NORTE-1 xpon 0/5/3:5','EJMP0002D214','00:00:5e:00:53:4f',1305),
+     b:'<span class="a3a-hit">encontrada</span>\n  cliente 48214 · Carmen Díaz\n  plan PLAN-500 · estado activo',ok:'PLAN-500',
+     vive:{'PLAN-500':'Navega a 500/250 Mbps, lo que pagó.'},
+     por:'Está al día con Hogar 500 + Voz. La voz no pasa por esta sesión: RADIUS solo da el Internet.'},
+    {n:'Casa 37 (Marcos)',q:req(201,'OLT-NORTE-1 xpon 0/5/0:27','EJMP0001F01B','00:00:5e:00:53:ca',1327),
+     b:'<span class="a3a-hit">encontrada</span>\n  cliente 48037 · Marcos Ibáñez\n  plan PLAN-500 · estado suspendido',ok:'SUSPENDIDO',
+     vive:{'SUSPENDIDO':'Tiene sesión y dirección, a 1 Mbps; cualquier página lo lleva al portal de pago. Puede pagar.'},
+     por:'Está reconocido y en mora: se lo acepta con SUSPENDIDO, no se lo rechaza. Con un Reject no podría ni abrir el portal para pagar.'},
+    {n:'Casa 196 (ONT recién cambiada)',q:req(88,'OLT-NORTE-1 xpon 0/5/3:29','EJMP0003A0C9','00:00:5e:00:53:e2',1329),
+     b:'<span class="a3a-miss">no hay ninguna fila</span> con la línea 0/5/3:29\n  (pista: la casa 196 figura en 0/5/3:24,\n   con otra ONT; esta mañana un técnico\n   la cambió y nadie actualizó la base)',ok:'reject',
+     vive:{reject:'Se queda sin Internet hasta que alguien corrija la base. Va a llamar.'},
+     por:'La línea no está en la base: el servidor no puede adivinar. Lo correcto es rechazar y que el reclamo lleve a corregir la base; aceptar una línea desconocida abriría la puerta a cualquier ONT.'},
+    {n:'Una línea que no es de nadie',q:req(19,'OLT-NORTE-1 xpon 0/5/3:40','EJMP0001B77E','00:00:5e:00:53:e1',1340),
+     b:'<span class="a3a-miss">no hay ninguna fila</span> con la línea 0/5/3:40\n  (ningún contrato ni orden de alta)',ok:'reject',
+     vive:{reject:'Nada: es una ONT conectada sin contrato.'},
+     por:'Nadie contrató esa línea: Access-Reject. Es el caso para el que existe el rechazo.'},
+    {n:'Retransmisión de Carmen',q:req(142,'OLT-NORTE-1 xpon 0/5/3:5','EJMP0002D214','00:00:5e:00:53:4f',1305,'\n  (mismo origen, id y autenticador que\n   el pedido de hace 3 segundos)'),
+     b:'<span class="a3a-hit">encontrada</span>\n  cliente 48214 · Carmen Díaz\n  plan PLAN-500 · estado activo\n\nCaché: Access-Accept PLAN-500 para\n  este mismo pedido, de hace 3 s',ok:'cache',
+     vive:{cache:'Nada distinto: la sesión abre con lo mismo que se decidió la primera vez.','PLAN-500':'Abre con PLAN-500. Esta vez da lo mismo, pero si la base hubiera cambiado en esos 3 s, el BNG tendría dos respuestas distintas para un mismo pedido.'},
+     por:'Es el mismo pedido: se devuelven los mismos bytes guardados, sin volver a decidir.'}
+  ];
+  const plan={'PLAN-200':'200/100 Mbps','PLAN-500':'500/250 Mbps','SUSPENDIDO':'1 Mbps y portal'};
+  let k=0, puntos=0, resp=null, hechas=[];
+  function respTxt(r,c){
+    if(r==='reject') return 'Access-Reject\n  Reply-Message = "línea o usuario desconocido"';
+    if(r==='cache') return c.ok==='cache'?'(los mismos bytes de hace 3 s)\nAccess-Accept\n  Framed-Pool = "ACACIAS-CGN"\n  X-Perfil-Servicio = "PLAN-500"\n  Acct-Interim-Interval = 900':'(nada: este pedido no está en la caché;\n el servidor tiene que decidir)';
+    return 'Access-Accept\n  Framed-Pool = "ACACIAS-CGN"\n  X-Perfil-Servicio = "'+r+'"'+(r==='SUSPENDIDO'?'\n  X-Redireccion-Portal = "'+POR+'"':'')+'\n  Acct-Interim-Interval = 900';
+  }
+  function vive(r,c){
+    if(c.vive[r]) return c.vive[r];
+    if(r==='cache') return 'El servidor no tiene nada guardado para este pedido: no hay respuesta y el BNG reintenta.';
+    if(r==='reject') return c.ok==='reject'?c.vive.reject:'Se queda sin sesión ni dirección, como si se hubiera cortado la fibra'+(c.ok==='SUSPENDIDO'?', y no puede llegar al portal para pagar.':', aunque es cliente.');
+    if(c.ok==='reject') return 'Navega con '+plan[r]+' sin que nadie lo haya contratado.';
+    return 'Navega con '+plan[r]+(c.ok==='SUSPENDIDO'?' sin haber pagado.':', que no es lo que compró ('+plan[c.ok]+').');
+  }
+  function pintar(){
+    const c=C[k];
+    $('#a3a-prog').textContent='Pedido '+(k+1)+' de '+C.length+': '+c.n+' · aciertos '+puntos+' de '+hechas.length;
+    $('#a3a-req').textContent=c.q; $('#a3a-base').innerHTML=c.b;
+    document.querySelectorAll('#a3a-btns button').forEach(b=>{b.setAttribute('aria-pressed',resp===b.dataset.r);b.disabled=resp!==null;});
+    $('#a3a-res').hidden=resp===null;
+    if(resp===null){$('#a3a-out').innerHTML='<span>Decide qué contesta el servidor.</span>';}
+    else{
+      $('#a3a-resp').textContent=respTxt(resp,c); $('#a3a-vive').textContent=vive(resp,c);
+      const bien=resp===c.ok, casi=c.ok==='cache'&&resp==='PLAN-500';
+      $('#a3a-out').innerHTML='<span class="'+(bien?'ok':'warn')+'">'+(bien?'Bien.':casi?'Casi:':'No:')+' '+c.por+'</span>';
+    }
+    $('#a3a-sig').disabled=resp===null||k===C.length-1;
+    if(resp!==null&&k===C.length-1){$('#a3a-out').innerHTML+='<span class="big">Terminaste: '+puntos+' de '+C.length+' como un servidor bien configurado.</span>';}
+  }
+  document.querySelectorAll('#a3a-btns button').forEach(b=>b.addEventListener('click',()=>{if(resp!==null)return;resp=b.dataset.r;hechas.push(k);if(resp===C[k].ok)puntos++;pintar();}));
+  $('#a3a-sig').addEventListener('click',()=>{if(k<C.length-1){k++;resp=null;pintar();}});
+  $('#a3a-rei').addEventListener('click',()=>{k=0;puntos=0;resp=null;hechas=[];pintar();});
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const enc=new TextEncoder();
+  const hx=b=>Array.from(b,x=>x.toString(16).padStart(2,'0'));
+  const u32=n=>[n>>>24&255,n>>>16&255,n>>>8&255,n&255];
+  const attr=(t,val)=>[t,val.length+2,...val];
+  const vsa=(vend,t,val)=>{const sub=[t,val.length+2,...val];return [26,sub.length+6,...u32(vend),...sub];};
+  const str=s=>Array.from(enc.encode(s));
+  const ip=s=>s.split('.').map(Number);
+  const PERF={'PLAN-200':['200/100 Mbps',1],'PLAN-500':['500/250 Mbps',1],'SUSPENDIDO':['1 Mbps y solo el portal de pago',1],'PLAN-750':['',0]};
+  function calc(){
+    const plan=$('#a3b-plan').value, dir=$('#a3b-dir').value, vlan=$('#a3b-vlan').value, st=+$('#a3b-st').value, ai=+$('#a3b-ai').value;
+    const A=[]; // [nombre, bytes, efecto, clase, problema]
+    A.push(['Message-Authenticator (80)',[80,18].concat(new Array(16).fill(-1)),'Verifica la firma: si no coincide con el secreto, descarta la respuesta.',0,false]);
+    if(dir==='pool') A.push(['Framed-Pool (88)',attr(88,str('ACACIAS-CGN')),'Saca una dirección del pool ACACIAS-CGN (100.64.12.0/22), con CGNAT.',1,false]);
+    else if(dir==='fija') A.push(['Framed-IP-Address (8)',attr(8,ip('198.51.100.40')),'Le da exactamente 198.51.100.40, del bloque de IP fijas configurado en el BNG.',1,false]);
+    else A.push(['Framed-Pool (88)',attr(88,str('PINOS-CGN')),'No tiene ningún pool PINOS-CGN: ese pool es de BNG-SUR-1. La sesión no recibe dirección.',1,true]);
+    const p=PERF[plan];
+    A.push(['X-Perfil-Servicio (26 · 32473 · 1)',vsa(32473,1,str(plan)),p[1]?'Aplica el perfil '+plan+': '+p[0]+'.':'No conoce el perfil PLAN-750: según la versión, la sesión no abre o abre con el perfil por defecto.',2,!p[1]]);
+    if(plan==='SUSPENDIDO') A.push(['X-Redireccion-Portal (26 · 32473 · 2)',vsa(32473,2,str('http://pagos.fibraejemplo.example/portal')),'Redirige las páginas web sin cifrar a esa dirección.',2,false]);
+    if(vlan!=='no') A.push(['Tunnel-Private-Group-Id (81)',attr(81,str(vlan)),vlan==='1305'?'Lo ignora: la sesión ya llegó por 2010/1305, la VLAN la decide la línea.':'Lo ignora en una sesión IPoE: la sesión llegó por 2010/1305 y no se puede mover a 1400. Si lo aplicara, el tráfico iría a una VLAN que no llega a la casa.',4,vlan==='1400']);
+    if(st) A.push(['Session-Timeout (27)',attr(27,u32(st)),'Cierra la sesión a los '+st.toLocaleString('es')+' s ('+(st===86400?'un día':'una semana')+'); la casa vuelve a preguntar y RADIUS decide de nuevo.',3,false]);
+    if(ai) A.push(['Acct-Interim-Interval (85)',attr(85,u32(ai)),'Manda un aviso de contabilidad cada '+ai+' s'+(ai===300?': el triple de registros que con 900, para el mismo dato.':'.'),3,false]);
+    A.push(['Class (25)',attr(25,str('cli=48214;plan=500')),'No lo interpreta: lo devuelve en cada registro de contabilidad.',5,false]);
+    const largo=20+A.reduce((s,a)=>s+a[1].length,0);
+    const cab='<span class="a3b-h">02</span><span class="a3b-h">'+(142).toString(16)+'</span><span class="a3b-h">'+hx([largo>>8,largo&255]).join(' ')+'</span><span class="a3b-h">'+'·· '.repeat(16).trim()+'</span>';
+    $('#a3b-hex').innerHTML=cab+' '+A.map(a=>'<span class="a3b-k'+a[3]+'">'+a[1].map(x=>x<0?'··':x.toString(16).padStart(2,'0')).join(' ')+'</span>').join(' ');
+    $('#a3b-tb').innerHTML=A.map(a=>'<tr><td><code>'+a[0]+'</code></td><td>'+a[1].length+'</td><td'+(a[4]?' class="a3b-mal"':'')+'>'+a[2]+'</td></tr>').join('');
+    const mal=A.filter(a=>a[4]);
+    $('#a3b-out').innerHTML='<span class="big">Access-Accept de '+largo+' bytes, '+A.length+' atributos</span>'+
+      (mal.length?'<span class="warn">'+(dir==='otro'?'La casa de Carmen queda sin dirección: el pool nombrado no existe en BNG-NORTE-1. ':'')+(plan==='PLAN-750'?'El perfil PLAN-750 no está configurado: la sesión no abre o queda con el perfil por defecto. Primero va el camino lento (crear el perfil) y después RADIUS lo puede nombrar. ':'')+(vlan==='1400'?'La VLAN mandada no corresponde a la línea; por suerte el BNG la ignora. ':'')+'</span>':
+       '<span class="ok">BNG-NORTE-1 abre la sesión de Carmen: '+p[0]+', '+(dir==='fija'?'IP fija 198.51.100.40':'dirección del pool ACACIAS-CGN')+', VLAN 2010/1305 (de la línea), '+(st?'vence a los '+st.toLocaleString('es')+' s':'sin vencimiento')+(ai?', un aviso cada '+ai+' s':', sin avisos intermedios')+'.</span>')+
+      (ai===0?'<span>Sin avisos intermedios, la contabilidad solo sabrá cuánto usó Carmen cuando la sesión termine, quizás en semanas.</span>':'');
+  }
+  ['#a3b-plan','#a3b-dir','#a3b-vlan','#a3b-st','#a3b-ai'].forEach(s=>$(s).addEventListener('change',calc));
+  calc();
+})();
+</script>
+</body>
+</html>

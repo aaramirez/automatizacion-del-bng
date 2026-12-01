@@ -1,0 +1,50 @@
+{#- Plantilla de la marca X (inventada): BNG-NORTE-1 y BNG-NORTE-2.
+    Recibe `bng` (los datos ya combinados y validados). No lleva secretos:
+    donde va una clave escribe una referencia a la bóveda. -#}
+# {{ bng.nombre }} · marca X · generado desde config_bng/datos: no editar a mano
+system name {{ bng.nombre }}
+{%- if bng.redundancia %}
+redundancy peer {{ bng.redundancia.par | default("ninguno") }} role {{ bng.redundancia.rol }} priority {{ bng.redundancia.prioridad }}
+{%- endif %}
+!
+{%- for i in bng.interfaz %}
+interface {{ i.nombre }}
+  description "{{ i.get("descripcion", "") }}"
+  encapsulation qinq outer {{ i.get("s-vlan", []) | join(",") }}
+!
+{%- endfor %}
+{%- for p in bng.pool %}
+address-pool {{ p.nombre }}
+  type {{ p.tipo }}
+  prefix {{ p.prefijo }}
+{%- if p.get("descripcion") %}
+  description "{{ p.descripcion }}"
+{%- endif %}
+!
+{%- endfor %}
+{%- for p in bng.perfil %}
+subscriber-profile {{ p.nombre }}
+  rate-limit downstream {{ p["bajada-kbps"] }} upstream {{ p["subida-kbps"] }}
+{%- if p.get("portal") %}
+  http-redirect from-radius
+  allow-only portal-pago dns
+{%- endif %}
+!
+{%- endfor %}
+cgnat
+  public-pool {{ bng.cgnat["pool-publico"] }}
+  ports-per-subscriber {{ bng.cgnat["puertos-por-cliente"] }}
+!
+radius
+{%- if bng.radius["exigir-message-authenticator"] %}
+  require-message-authenticator
+{%- endif %}
+  accounting interim-interval {{ bng.radius.interim }}
+{%- for s in bng.radius.servidor | sort(attribute="prioridad") %}
+  server {{ s.nombre }} address {{ s.direccion }} auth-port {{ s.auth }} acct-port {{ s.acct }} priority {{ s.prioridad }} key <boveda:radius/{{ bng.nombre }}>
+{%- endfor %}
+  dynamic-authorization port {{ bng.radius.coa.puerto }}
+{%- for c in bng.radius.coa.get("cliente-permitido", []) %}
+    client {{ c }} key <boveda:radius/{{ bng.nombre }}>
+{%- endfor %}
+!

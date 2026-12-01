@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Contabilidad y registros · Automatizar el BNG: RADIUS, políticas y configuración como código · Automatizar el BNG: RADIUS, políticas y configuración como código</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Cómo se construye el software que gestiona los BNG de un operador: el servidor RADIUS y su base de suscriptores, los atributos de cada fabricante, el servicio que convierte las órdenes del negocio en RADIUS y CoA, la contabilidad, la configuración del BNG como código con plantillas, NETCONF y gNMI, y la escala, la seguridad, las pruebas y la operación de todo eso.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="contabilidad-y-registros">
+<header class="topbar"><a class="brand" href="index.html"><b>Automatizar</b> el BNG</a><span class="eyebrow">Curso visual e interactivo · Telco</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 09 DE 16</span><h1>Contabilidad y registros: cada sesión, cada byte</h1><p class="lede">Cada sesión de Las Acacias manda postales: «empecé», «sigo viva y llevo tanto», «terminé». Llegan por UDP, a veces repetidas, a veces tarde y a veces nunca. Este capítulo construye el lado que las recibe: cómo se guardan sin perder ninguna, cómo se arma con ellas la lista de sesiones vivas, cómo se cierran las que quedaron colgadas y cómo se suma el consumo sin equivocarse por un contador que da la vuelta.</p></header>
+<section><div class="prose"><p>Es lunes a primera hora y Ramiro, el desarrollador líder del servicio de órdenes y del servidor RADIUS de Fibra Ejemplo, tiene dos mensajes en la bandeja. El primero es de soporte: el servicio de órdenes intentó cambiarle el plan a Elena (la orden <code>OS-80455</code>, de 200 a 500 Mbps) y el <b>CoA</b> (<i>Change of Authorization</i>, cambio de autorización), el mensaje que cambia una sesión abierta, volvió con un error de «sesión desconocida». Según la tabla de sesiones, Elena tenía <b>tres</b> sesiones abiertas a la vez, y el servicio eligió la más vieja. El segundo es de finanzas: un cliente de la manzana 9 aparece con 4 GB de consumo en un mes en que vio series todas las noches.</p><p>Los dos problemas tienen el mismo origen. La contabilidad no es una consulta que se hace cuando hace falta: es un <b>flujo de eventos</b> que el BNG manda por su cuenta, sin garantía de entrega, y que el servidor tiene que guardar y ordenar con cuidado. Si se lo trata como una lista prolija de filas, aparecen sesiones fantasma y consumos imposibles. Este capítulo arma ese lado del sistema, pieza por pieza.</p></div></section>
+<section><h2>La contabilidad en una línea, y cómo se recibe</h2><div class="prose"><p>La contabilidad, en una línea: el <b>BNG</b> (<i>Broadband Network Gateway</i>, puerta de enlace de banda ancha), el equipo de la central que abre la sesión de cada casa, le avisa al servidor <b>RADIUS</b> (<i>Remote Authentication Dial-In User Service</i>, servicio de autenticación remota de usuarios) cuándo empieza cada sesión, cómo va y cuándo termina. El capítulo <a href="https://aaramirez.github.io/bng/05-radius.html" target="_blank" rel="noopener">«RADIUS a fondo» del curso BNG</a> muestra esos mensajes desde el lado del equipo, con la semana de la casa 14. Aquí interesa el otro lado: el programa que los recibe, los guarda y los convierte en información útil.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en el vigilante de un estacionamiento grande que, en lugar de llevar un cuaderno, manda postales a la oficina central: «entró el auto de la casa 14 a las 9:14», «sigue adentro, lleva dos horas», «salió a las 18:02». El correo no es perfecto. Algunas postales se pierden, otras llegan dos veces porque el vigilante, sin respuesta, mandó una copia, y otras llegan después que la siguiente. La oficina no puede pedir que el correo funcione mejor. Lo que sí puede hacer es guardar <b>todas</b> las postales tal como llegan, en una caja, y después, con calma, armar con ellas la historia de cada auto.</p></div><div class="prose"><p>La norma que fija cómo viajan esas postales es la <b><a href="https://www.rfc-editor.org/rfc/rfc2866" target="_blank" rel="noopener">RFC 2866</a></b> (<i>Request for Comments</i>, el nombre histórico de las normas de Internet), que define la contabilidad de RADIUS. El BNG manda un <b>Accounting-Request</b> (pedido de contabilidad) al puerto <b>UDP</b> 1813 del servidor; <b>UDP</b> (<i>User Datagram Protocol</i>, protocolo de datagramas de usuario) es el transporte que no confirma la entrega ni ordena los paquetes. El servidor contesta con un <b>Accounting-Response</b> (respuesta de contabilidad), que no lleva datos: solo dice «la recibí». Si esa respuesta no llega a tiempo, el BNG manda el registro otra vez, y otra, hasta agotar sus reintentos o pasarse al servidor de respaldo, <code>radius-2</code>.</p><p>De esa norma salen tres reglas de diseño que ordenan todo el capítulo:</p><ol class="steps"><li><span><b>Primero se guarda, después se contesta.</b> La <a href="https://www.rfc-editor.org/rfc/rfc2866" target="_blank" rel="noopener">RFC 2866</a> lo dice sin rodeos: si el servidor no puede registrar el pedido, <i>no debe</i> mandar la respuesta. Contestar «la recibí» y perderla después es el peor error posible, porque el BNG la borra de su memoria y nadie más la tiene.</span></li><li><span><b>Se guarda tal cual llega.</b> El registro crudo, con todos sus atributos y la hora de llegada, va a un <b>diario</b> (<i>journal</i> o <i>log</i>) en el que solo se agrega y nunca se corrige. Cualquier cálculo posterior (sesiones vivas, consumo por día, búsquedas por dirección) se puede rehacer leyendo el diario de nuevo.</span></li><li><span><b>El trabajo pesado va después.</b> Unir el registro con el cliente, actualizar la tabla de sesiones o avisar al <b>BSS</b> (<i>Business Support System</i>, sistema de soporte del negocio, donde viven las cuentas y la facturación) se hace fuera del camino de la respuesta, leyendo del diario.</span></li></ol></div><figure class="fig fig-arquitectura" id="09-diagrama-1"><div class="lienzo"><svg viewBox="0 0 960 430" style="min-width:760px" role="img" aria-label="Arquitectura de la contabilidad: BNG-NORTE-1 y BNG-NORTE-2 mandan registros por UDP al puerto 1813; el receptor de radius-1 los escribe en el diario crudo y contesta; fuera del camino de la respuesta, el procesador lee el diario y alimenta las tablas de sesiones vivas, historial y consumo por día, que leen el servicio de órdenes, el área legal y el BSS a través de una cola">
+  <defs>
+    <marker id="a91-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--muted)"/></marker>
+    <marker id="a91-fl-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+  </defs>
+  <rect x="10" y="40" width="200" height="370" rx="12" class="d-oper"/>
+  <text x="24" y="62" class="t t-xs t-b k-oper">RED DEL OPERADOR</text>
+  <rect x="222" y="40" width="728" height="370" rx="12" class="d-sis"/>
+  <text x="236" y="62" class="t t-xs t-b k-sis">SISTEMAS</text>
+
+  <rect x="30" y="100" width="160" height="54" rx="9" class="caja"/>
+  <text x="110" y="124" text-anchor="middle" class="t t-b t-mono">BNG-NORTE-1</text>
+  <text x="110" y="142" text-anchor="middle" class="t t-s t-m">activo para Las Acacias</text>
+  <rect x="30" y="190" width="160" height="54" rx="9" class="caja"/>
+  <text x="110" y="214" text-anchor="middle" class="t t-b t-mono">BNG-NORTE-2</text>
+  <text x="110" y="232" text-anchor="middle" class="t t-s t-m">en espejo</text>
+
+  <rect x="250" y="110" width="180" height="76" rx="9" class="c-apl"/>
+  <text x="340" y="134" text-anchor="middle" class="t t-b">Receptor UDP 1813</text>
+  <text x="340" y="152" text-anchor="middle" class="t t-s t-mono">radius-1</text>
+  <text x="340" y="170" text-anchor="middle" class="t t-s">escribe y contesta</text>
+  <path d="M190 127 L248 140" class="ln s-apl" style="stroke-width:2" marker-end="url(#a91-fl-apl)"/>
+  <path d="M190 217 L248 162" class="ln s-apl" style="stroke-width:2" marker-end="url(#a91-fl-apl)"/>
+  <text x="110" y="276" text-anchor="middle" class="t t-s k-apl">Accounting-Request</text>
+  <text x="110" y="292" text-anchor="middle" class="t t-s k-apl">por UDP al 1813</text>
+
+  <path d="M250 300 a90 12 0 0 0 180 0 v50 a90 12 0 0 1 -180 0z" class="caja"/>
+  <ellipse cx="340" cy="300" rx="90" ry="12" class="caja"/>
+  <text x="340" y="336" text-anchor="middle" class="t t-b">Diario crudo</text>
+  <text x="340" y="354" text-anchor="middle" class="t t-s t-m">solo se agrega</text>
+  <path d="M340 186 V284" class="ln" style="stroke-width:2" marker-end="url(#a91-fl)"/>
+  <text x="348" y="240" class="t t-s">① guardar</text>
+  <text x="348" y="256" class="t t-s">② contestar</text>
+
+  <line x1="462" y1="80" x2="462" y2="396" class="ln ln-d"/>
+  <text x="470" y="92" class="t t-s t-m">fuera del camino</text>
+  <text x="470" y="106" class="t t-s t-m">de la respuesta</text>
+
+  <rect x="486" y="296" width="150" height="62" rx="9" class="caja"/>
+  <text x="561" y="322" text-anchor="middle" class="t t-b">Procesador</text>
+  <text x="561" y="340" text-anchor="middle" class="t t-s t-m">ordena, limpia, une</text>
+  <path d="M432 326 H484" class="ln" style="stroke-width:2" marker-end="url(#a91-fl)"/>
+
+  <rect x="666" y="96" width="150" height="54" rx="9" class="c-red"/>
+  <text x="741" y="120" text-anchor="middle" class="t t-b">Sesiones vivas</text>
+  <text x="741" y="138" text-anchor="middle" class="t t-s">BNG + Acct-Session-Id</text>
+  <rect x="666" y="196" width="150" height="54" rx="9" class="c-red"/>
+  <text x="741" y="220" text-anchor="middle" class="t t-b">Historial</text>
+  <text x="741" y="238" text-anchor="middle" class="t t-s">inicio, fin, dirección</text>
+  <rect x="666" y="296" width="150" height="54" rx="9" class="c-red"/>
+  <text x="741" y="320" text-anchor="middle" class="t t-b">Consumo por día</text>
+  <text x="741" y="338" text-anchor="middle" class="t t-s">por cuenta</text>
+  <path d="M636 314 L664 126" class="ln" style="stroke-width:1.6" marker-end="url(#a91-fl)"/>
+  <path d="M636 320 L664 226" class="ln" style="stroke-width:1.6" marker-end="url(#a91-fl)"/>
+  <path d="M636 326 H664" class="ln" style="stroke-width:1.6" marker-end="url(#a91-fl)"/>
+
+  <rect x="836" y="100" width="104" height="46" rx="8" class="caja"/>
+  <text x="888" y="120" text-anchor="middle" class="t t-s t-b">Servicio</text>
+  <text x="888" y="136" text-anchor="middle" class="t t-s t-b">de órdenes</text>
+  <rect x="836" y="200" width="104" height="46" rx="8" class="caja"/>
+  <text x="888" y="220" text-anchor="middle" class="t t-s t-b">Área legal</text>
+  <text x="888" y="236" text-anchor="middle" class="t t-s t-m">¿quién tenía…?</text>
+  <rect x="836" y="300" width="104" height="46" rx="8" class="caja"/>
+  <text x="888" y="320" text-anchor="middle" class="t t-s t-b">BSS</text>
+  <text x="888" y="336" text-anchor="middle" class="t t-s t-m">por una cola</text>
+  <path d="M816 123 H834" class="ln" marker-end="url(#a91-fl)"/>
+  <path d="M816 223 H834" class="ln" marker-end="url(#a91-fl)"/>
+  <path d="M816 323 H834" class="ln ln-d" marker-end="url(#a91-fl)"/>
+  <text x="480" y="24" text-anchor="middle" class="t t-s t-m">El receptor no consulta nada: guarda y contesta. Todo lo demás se rehace leyendo el diario.</text>
+</svg></div><figcaption><b>De la postal a la información.</b> De izquierda a derecha. En la franja de la red del operador, <code>BNG-NORTE-1</code> y <code>BNG-NORTE-2</code> mandan registros de contabilidad por UDP al puerto 1813. En la franja de sistemas, el receptor de <code>radius-1</code> hace solo dos cosas: escribe cada registro en el diario crudo y contesta. Detrás, separado por una línea punteada que marca «fuera del camino de la respuesta», el procesador lee el diario y alimenta tres tablas: las sesiones vivas, el historial de sesiones y el consumo por día. A la derecha, quién lee cada tabla: el servicio de órdenes (para saber dónde mandar un CoA), el área legal (quién tenía una dirección a una hora) y el BSS (el consumo, por una cola).</figcaption></figure><div class="prose"><p>Si el receptor consultara el BSS antes de contestar, un BSS lento haría reintentar al BNG, y cada reintento sumaría carga. El receptor tiene que ser el programa más aburrido del sistema: recibe, escribe en disco, contesta.</p></div></section>
+<section><h2>Inicio, intermedios y fin, y el intervalo de avisos</h2><div class="prose"><p>Cada registro lleva el atributo <code>Acct-Status-Type</code>, que dice qué clase de postal es. El diccionario de la <a href="https://www.rfc-editor.org/rfc/rfc2866" target="_blank" rel="noopener">RFC 2866</a> le da un número a cada valor, y conviene reconocerlos porque así aparecen en las capturas y en las bases:</p><div class="tbl"><table><thead><tr><th>Valor</th><th>Nombre</th><th>Qué cuenta</th><th>Qué hace el procesador</th></tr></thead><tbody><tr><td>1</td><td><code>Start</code></td><td>Empezó una sesión</td><td>Crea la fila en sesiones vivas</td></tr><tr><td>3</td><td><code>Interim-Update</code></td><td>La sesión sigue, con sus totales hasta ahora</td><td>Actualiza la hora del último aviso y los contadores</td></tr><tr><td>2</td><td><code>Stop</code></td><td>Terminó, con los totales finales y el motivo</td><td>Mueve la sesión al historial</td></tr><tr><td>7</td><td><code>Accounting-On</code></td><td>El BNG arrancó</td><td>Cierra todas las sesiones abiertas de ese BNG</td></tr><tr><td>8</td><td><code>Accounting-Off</code></td><td>El BNG se va a apagar</td><td>Igual que el anterior</td></tr></tbody></table></div><p>Todos los registros de una sesión comparten el mismo <b><code>Acct-Session-Id</code></b> (identificador de la sesión), que el BNG inventa al abrirla. Ese identificador es único <b>dentro de un BNG</b>, no en todo el operador: dos BNG pueden repetir uno. Por eso la llave de una sesión en la base es el par «qué BNG» (<code>NAS-Identifier</code> o <code>NAS-IP-Address</code>) y «qué identificador». Y un buen BNG no lo repite ni después de reiniciarse (muchos le agregan la hora de arranque): si lo repitiera, el Start de una sesión nueva se confundiría con la copia de uno viejo. El BNG simulado del proyecto sí lo repite (vuelve a <code>N1-000001</code> en cada arranque), así que su servidor reconoce la sesión por el identificador y la hora de inicio: un Start que empieza después de que la vieja terminó es otra sesión, y la anterior queda guardada como <code>N1-000001@fecha-hora</code>.</p><h3>Cada cuánto llega un aviso</h3><p>Entre el inicio y el fin, el BNG manda avisos intermedios cada cierto tiempo. Ese ritmo lo fija el atributo <b><code>Acct-Interim-Interval</code></b> (número 85), definido en la <b><a href="https://www.rfc-editor.org/rfc/rfc2869" target="_blank" rel="noopener">RFC 2869</a></b>, que el servidor manda en el Access-Accept al abrir la sesión, o una configuración fija del BNG. La norma dice que el valor no puede bajar de 60 segundos y recomienda no bajar de 600. Fibra Ejemplo usa 900: un aviso cada quince minutos.</p><p>Elegir el intervalo es un equilibrio entre dos costos, y se puede hacer la cuenta:</p><ul><li><b>Registros por segundo</b> = sesiones ÷ intervalo. <code>BNG-NORTE-1</code> atiende unas cincuenta mil sesiones: con 900 segundos son unos 56 registros por segundo, todo el día; con 60 segundos serían más de 830. Las Acacias sola, con unas 200 casas, manda uno cada cuatro o cinco segundos.</li><li><b>Lo que se pierde si la sesión muere sin aviso</b> es, como mucho, un intervalo de consumo: lo que pasó entre el último aviso y el corte. Con quince minutos y un plan de 500 Mbps a pleno, son hasta 56 GB que nadie contó.</li><li><b>Lo que tarda en descubrirse una sesión fantasma</b> también depende del intervalo, como se ve más abajo.</li></ul><p>Hay un detalle que confunde a quien escribe el procesador: si el BNG no logra entregar un registro y lo reintenta, puede agregar el atributo <b><code>Acct-Delay-Time</code></b> (número 41), los segundos que lleva tratando de mandarlo. La hora real del evento es la de llegada menos esa demora. Y como el atributo cambia, la <a href="https://www.rfc-editor.org/rfc/rfc2866" target="_blank" rel="noopener">RFC 2866</a> obliga a que cada reintento lleve un <b>identificador de paquete nuevo</b>. Consecuencia práctica: para reconocer un registro repetido no sirve el identificador del paquete RADIUS. Hay que mirar el contenido: el mismo BNG, la misma sesión, el mismo tipo y el mismo tiempo de sesión (<code>Acct-Session-Time</code>) son la misma postal, aunque el sobre sea distinto.</p></div><figure class="fig fig-flujo" id="09-diagrama-2"><div class="lienzo"><svg viewBox="0 0 960 590" style="min-width:780px" role="img" aria-label="Flujo de la contabilidad de una sesión vista desde el servidor: BNG-NORTE-1 manda el Start, el receptor lo escribe en el diario y contesta; manda un aviso intermedio, el receptor lo escribe y la respuesta se pierde; el BNG lo reintenta con otro identificador y Acct-Delay-Time 3, el receptor lo escribe otra vez y contesta; el procesador lee el diario y descarta el repetido; al final llega el Stop con motivo User-Request">
+  <defs>
+    <marker id="a92-fl-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+    <marker id="a92-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--muted)"/></marker>
+  </defs>
+  <rect x="30" y="14" width="160" height="50" rx="9" class="caja"/>
+  <text x="110" y="36" text-anchor="middle" class="t t-b t-mono">BNG-NORTE-1</text>
+  <text x="110" y="54" text-anchor="middle" class="t t-s t-m">cliente RADIUS</text>
+  <rect x="250" y="14" width="160" height="50" rx="9" class="c-apl"/>
+  <text x="330" y="36" text-anchor="middle" class="t t-b">Receptor</text>
+  <text x="330" y="54" text-anchor="middle" class="t t-s t-mono">radius-1:1813</text>
+  <rect x="450" y="14" width="140" height="50" rx="9" class="caja"/>
+  <text x="520" y="36" text-anchor="middle" class="t t-b">Diario crudo</text>
+  <text x="520" y="54" text-anchor="middle" class="t t-s t-m">solo agrega</text>
+  <rect x="620" y="14" width="140" height="50" rx="9" class="caja"/>
+  <text x="690" y="36" text-anchor="middle" class="t t-b">Procesador</text>
+  <text x="690" y="54" text-anchor="middle" class="t t-s t-m">después</text>
+  <line x1="110" y1="64" x2="110" y2="556" class="vida"/>
+  <line x1="330" y1="64" x2="330" y2="556" class="vida"/>
+  <line x1="520" y1="64" x2="520" y2="556" class="vida"/>
+  <line x1="690" y1="64" x2="690" y2="556" class="vida"/>
+
+  <line x1="110" y1="112" x2="328" y2="114" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a92-fl-apl)"/>
+  <text x="118" y="104" class="t t-s">① <tspan class="t-mono t-b">Start</tspan> · 0/5/3:1 · id A1F3</text>
+  <line x1="330" y1="134" x2="518" y2="136" class="ln" style="stroke-width:1.6" marker-end="url(#a92-fl)"/>
+  <text x="340" y="128" class="t t-s t-m">escribe</text>
+  <line x1="330" y1="160" x2="112" y2="162" class="ln s-apl ln-d" style="stroke-width:2" marker-end="url(#a92-fl-apl)"/>
+  <text x="140" y="154" class="t t-s">Accounting-Response</text>
+
+  <line x1="110" y1="212" x2="328" y2="214" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a92-fl-apl)"/>
+  <text x="118" y="204" class="t t-s">② <tspan class="t-mono t-b">Interim</tspan> · Session-Time 900</text>
+  <line x1="330" y1="234" x2="518" y2="236" class="ln" style="stroke-width:1.6" marker-end="url(#a92-fl)"/>
+  <text x="340" y="228" class="t t-s t-m">escribe</text>
+  <line x1="330" y1="260" x2="232" y2="261" class="ln s-apl ln-d" style="stroke-width:2"/>
+  <path d="M214 252 l14 14 M228 252 l-14 14" class="ln" style="stroke:var(--warm);stroke-width:2.4"/>
+  <text x="124" y="284" class="t t-s" style="fill:var(--warm)">la respuesta se pierde</text>
+
+  <line x1="110" y1="326" x2="328" y2="328" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a92-fl-apl)"/>
+  <text x="118" y="304" class="t t-s">③ reintento: otro id de paquete,</text>
+  <text x="136" y="318" class="t t-s t-mono">Acct-Delay-Time = 3</text>
+  <line x1="330" y1="348" x2="518" y2="350" class="ln" style="stroke-width:1.6" marker-end="url(#a92-fl)"/>
+  <text x="340" y="342" class="t t-s t-m">escribe otra vez</text>
+  <line x1="330" y1="374" x2="112" y2="376" class="ln s-apl ln-d" style="stroke-width:2" marker-end="url(#a92-fl-apl)"/>
+  <text x="140" y="368" class="t t-s">Accounting-Response</text>
+
+  <line x1="520" y1="414" x2="688" y2="416" class="ln" style="stroke-width:2" marker-end="url(#a92-fl)"/>
+  <text x="528" y="406" class="t t-s">④ lee tres registros</text>
+  <rect x="600" y="428" width="180" height="40" rx="7" class="caja"/>
+  <text x="690" y="445" text-anchor="middle" class="t t-s t-b">descarta el repetido:</text>
+  <text x="690" y="460" text-anchor="middle" class="t t-s">misma sesión, tipo y tiempo</text>
+
+  <line x1="110" y1="500" x2="328" y2="502" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a92-fl-apl)"/>
+  <text x="118" y="492" class="t t-s">⑤ <tspan class="t-mono t-b">Stop</tspan> · User-Request · totales</text>
+  <line x1="330" y1="518" x2="518" y2="520" class="ln" style="stroke-width:1.6" marker-end="url(#a92-fl)"/>
+  <line x1="330" y1="540" x2="112" y2="542" class="ln s-apl ln-d" style="stroke-width:2" marker-end="url(#a92-fl-apl)"/>
+  <text x="140" y="535" class="t t-s">Accounting-Response</text>
+
+  <g class="t t-xs t-b">
+    <path d="M800 96v74" class="ln s-apl" style="stroke-width:3"/><text x="812" y="124" class="k-apl">GUARDAR ANTES</text><text x="812" y="138" class="k-apl">DE CONTESTAR</text><text x="812" y="154" class="t-m">RFC 2866</text>
+    <path d="M800 198v180" class="ln s-apl" style="stroke-width:3"/><text x="812" y="270" class="k-apl">GUARDAR TAMBIÉN</text><text x="812" y="284" class="k-apl">LO REPETIDO</text><text x="812" y="300" class="t-m">el diario tiene</text><text x="812" y="314" class="t-m">los dos avisos</text>
+    <path d="M800 400v70" class="ln" style="stroke-width:3"/><text x="812" y="430">LIMPIAR DESPUÉS</text><text x="812" y="446" class="t-m">por contenido,</text><text x="812" y="460" class="t-m">no por id de paquete</text>
+    <path d="M800 488v56" class="ln s-apl" style="stroke-width:3"/><text x="812" y="514" class="k-apl">FIN</text><text x="812" y="530" class="t-m">la sesión al historial</text>
+  </g>
+  <text x="480" y="580" text-anchor="middle" class="t t-s t-m">Flechas llenas: registros del BNG. Punteadas: respuestas sin datos. Grises: trabajo interno del servidor.</text>
+</svg></div><figcaption><b>La contabilidad de una sesión, vista desde el servidor.</b> Cuatro participantes: <code>BNG-NORTE-1</code>, el receptor de <code>radius-1</code>, el diario crudo y el procesador; el tiempo corre hacia abajo. ① Llega el Start de la línea <code>0/5/3:1</code>; el receptor lo escribe en el diario y recién entonces contesta. ② Llega un aviso intermedio con <code>Acct-Session-Time = 900</code>; se escribe, pero la respuesta se pierde en la red. ③ A los tres segundos el BNG lo reintenta con otro identificador de paquete y <code>Acct-Delay-Time = 3</code>; el receptor también lo escribe y contesta: el diario guarda los dos. ④ El procesador lee el diario y descarta el repetido porque sesión, tipo y tiempo de sesión coinciden. ⑤ Llega el Stop con el motivo <code>User-Request</code>. A la derecha, la regla de cada fase: guardar antes de contestar, guardar también lo repetido y limpiar después.</figcaption></figure><div class="prose"><p>¿Por qué el receptor no descarta el repetido en el momento? Porque para eso tendría que consultar lo que ya guardó, y esa consulta es justamente el trabajo que conviene sacar del camino de la respuesta. Guardar dos veces cuesta unos bytes; contestar tarde cuesta reintentos.</p><p>Mira un pedido de contabilidad de verdad, tal como lo describe el diccionario público de FreeRADIUS, un servidor RADIUS de código abierto muy usado.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Lee los atributos de contabilidad en un diccionario público</h3></div><p>FreeRADIUS publica sus diccionarios en GitHub. Vas a descargar los de las <a href="https://www.rfc-editor.org/rfc/rfc2866" target="_blank" rel="noopener">RFC 2866</a> y <a href="https://www.rfc-editor.org/rfc/rfc2869" target="_blank" rel="noopener">2869</a> y buscar los números de los atributos y de los valores que usa este capítulo. Solo se lee un archivo público.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -s https://raw.githubusercontent.com/FreeRADIUS/freeradius-server/v3.2.x/share/dictionary.rfc2866 | Select-String "ATTRIBUTE|Acct-Status-Type"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -s https://raw.githubusercontent.com/FreeRADIUS/freeradius-server/v3.2.x/share/dictionary.rfc2866 | Select-String "Acct-Terminate-Cause"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -s https://raw.githubusercontent.com/FreeRADIUS/freeradius-server/v3.2.x/share/dictionary.rfc2869 | Select-String "Gigawords|Interim|Event-Timestamp"</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -s https://raw.githubusercontent.com/FreeRADIUS/freeradius-server/v3.2.x/share/dictionary.rfc2866 | grep -E "ATTRIBUTE|Acct-Status-Type"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s https://raw.githubusercontent.com/FreeRADIUS/freeradius-server/v3.2.x/share/dictionary.rfc2866 | grep "Acct-Terminate-Cause"</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s https://raw.githubusercontent.com/FreeRADIUS/freeradius-server/v3.2.x/share/dictionary.rfc2869 | grep -E "Gigawords|Interim|Event-Timestamp"</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la primera salida, anota el número de <code>Acct-Session-Id</code>, de <code>Acct-Session-Time</code> y de los dos contadores de bytes, y los valores de <code>Acct-Status-Type</code>.</span></li><li><span>En la segunda, cuenta cuántos motivos de cierre define la norma y busca <code>Lost-Carrier</code>, <code>Admin-Reset</code> y <code>NAS-Reboot</code>.</span></li><li><span>En la tercera, mira el tipo de <code>Event-Timestamp</code> y el número de los dos atributos de <i>gigawords</i>.</span></li></ol><p><b>Qué observar:</b> los contadores de bytes (42 y 43) son de tipo <code>integer</code>, es decir, de 32 bits: ahí nace el problema de la sección de los contadores. <code>Acct-Status-Type</code> tiene un valor <code>Alive</code> marcado como duplicado de <code>Interim-Update</code>: es el nombre viejo del mismo 3, y un procesador tiene que aceptar los dos. <code>Event-Timestamp</code> (55) es de tipo <code>date</code>: la hora del evento puesta por el propio BNG, mejor que la hora de llegada cuando el BNG la manda.</p></div></section>
+<section><h2>La tabla de sesiones vivas</h2><div class="prose"><p>El diario sirve para no perder nada, pero nadie le pregunta directamente. La pregunta más frecuente del sistema la hace el servicio de órdenes del <a href="08-el-servicio-de-ordenes.html">capítulo 08</a>, y es muy concreta: <b>«¿en qué BNG está hoy la sesión de esta línea, y con qué identificador?»</b>. Sin esa respuesta no puede mandar el CoA que el <a href="07-coa-desde-el-codigo.html">capítulo 07</a> arma desde el código.</p><p>La respuesta vive en una tabla aparte, que el procesador mantiene al día con cada registro:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">CREATE TABLE sesiones_vivas (</span>
+<span class="ln">    bng             TEXT    NOT NULL,   -- NAS-Identifier: BNG-NORTE-1</span>
+<span class="ln">    acct_session_id TEXT    NOT NULL,</span>
+<span class="ln">    cuenta          TEXT    NOT NULL,   -- en IPoE, la línea: OLT-NORTE-1 xpon 0/5/3:1</span>
+<span class="ln">    direccion       TEXT,               -- Framed-IP-Address: 100.64.12.37</span>
+<span class="ln">    inicio          TEXT    NOT NULL,   -- hora del evento, siempre en UTC</span>
+<span class="ln">    ultimo_aviso    TEXT    NOT NULL,</span>
+<span class="ln">    bytes_bajada    INTEGER NOT NULL DEFAULT 0,</span>
+<span class="ln">    bytes_subida    INTEGER NOT NULL DEFAULT 0,</span>
+<span class="ln">    estado          TEXT    NOT NULL DEFAULT 'abierta',  -- abierta | dudosa</span>
+<span class="ln">    PRIMARY KEY (bng, acct_session_id)</span>
+<span class="ln">);</span>
+<span class="ln">CREATE INDEX sesiones_por_cuenta    ON sesiones_vivas (cuenta);</span>
+<span class="ln">CREATE INDEX sesiones_por_direccion ON sesiones_vivas (direccion);</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El lenguaje es <b>SQL</b> (<i>Structured Query Language</i>, lenguaje de consultas estructurado), y los dos índices existen porque son las dos búsquedas que más se repiten: por cuenta (el servicio de órdenes) y por dirección (soporte y el área legal). Con <b>IPoE</b> (<i>IP over Ethernet</i>, IP sobre Ethernet), como en Las Acacias, la cuenta es la línea física, <code>OLT-NORTE-1 xpon 0/5/3:N</code>, que agrega la <b>OLT</b> (<i>Optical Line Terminal</i>, terminal de línea óptica); el <a href="05-el-modelo-del-suscriptor.html">capítulo 05</a> explica por qué.</p><p>Tres reglas mantienen la tabla honesta:</p><ul><li><b>Un Start crea, un Stop cierra.</b> La sesión pasa al historial con su hora de fin y su motivo.</li><li><b>Un Accounting-On cierra todo lo de ese BNG.</b> Si <code>BNG-NORTE-1</code> se reinicia de golpe, no alcanza a mandar los Stop de sus sesiones; cuando vuelve, avisa con un Accounting-On, y el procesador cierra todas sus filas con el motivo <code>NAS-Reboot</code> y la hora del último aviso de cada una.</li><li><b>El BNG puede cambiar sin que la sesión cambie.</b> <code>BNG-NORTE-1</code> y <code>BNG-NORTE-2</code> están en espejo: si el primero cae, el segundo sigue con las mismas sesiones, como cuenta el capítulo <a href="https://aaramirez.github.io/bng/10-escala-y-alta-disponibilidad.html" target="_blank" rel="noopener">«Escala y alta disponibilidad» del curso BNG</a>. Desde ahí, los avisos de Elena llegan desde <code>BNG-NORTE-2</code>. Si el par conserva el <code>Acct-Session-Id</code> (depende de la marca), el procesador actualiza la columna <code>bng</code>; si no, llega un Start nuevo y la sesión vieja hay que cerrarla. Cada marca se prueba antes, como se ve en el capítulo <a href="15-probar-sin-clientes.html">«Probar sin clientes»</a>.</li></ul><p>La tercera es la que más se olvida: un CoA mandado al BNG equivocado vuelve con «sesión desconocida». Fue, en parte, lo que le pasó a la orden de Elena.</p></div></section>
+<section><h2>Sesiones fantasma: el fin que nunca llegó</h2><div class="prose"><p>Una <b>sesión fantasma</b> (<i>stale session</i> o <i>ghost session</i>) es una fila de la tabla de sesiones vivas que ya no corresponde a nada en el BNG. Nace siempre igual: el Stop no llegó. Las causas habituales son cuatro:</p><ol class="steps"><li><span>El Stop se perdió en la red y el BNG agotó sus reintentos.</span></li><li><span>El BNG se reinició y el Accounting-On también se perdió, o el BNG no lo manda.</span></li><li><span>El servidor estaba caído y el Stop fue a <code>radius-2</code>, que guarda en otra base.</span></li><li><span>La sesión pasó al BNG gemelo con otro identificador, y nadie cerró la vieja.</span></li></ol><p>Las tres sesiones de Elena eran una mezcla de la segunda y la cuarta: un reinicio del sábado sin Accounting-On, y un paso al gemelo durante una ventana de mantenimiento.</p><h3>Cómo se detectan</h3><p>El procesador no puede preguntarle al BNG por cada fila, pero tiene pistas muy buenas:</p><ul><li><b>El silencio.</b> Una sesión viva manda un aviso cada 900 segundos. Si pasaron dos intervalos y algo más sin ninguno, la sesión es <b>dudosa</b>; si pasan tres, se cierra. Fibra Ejemplo usa 35 minutos para marcarla dudosa y 50 para cerrarla, lo que deja margen para un aviso que llegó tarde.</li><li><b>Un Start nuevo de la misma cuenta.</b> En IPoE, una línea física tiene una sola sesión a la vez. Si llega un Start de <code>0/5/3:1</code> con otro identificador, la sesión anterior de esa línea ya no existe.</li><li><b>La misma dirección en otra sesión.</b> Si <code>100.64.12.37</code> aparece en un Start de otra cuenta, la sesión que la tenía antes terminó: el BNG no presta una dirección que está en uso.</li><li><b>La reconciliación con el BNG.</b> De noche, el sistema pide al BNG su lista real de sesiones por la interfaz de gestión (<a href="11-hablarle-al-bng.html">capítulo 11</a>) y la compara con la tabla.</li></ul></div><figure class="fig fig-esquema" id="09-diagrama-3"><div class="lienzo"><svg viewBox="0 0 960 420" style="min-width:760px" role="img" aria-label="Estados de una fila en la tabla de sesiones: un Start crea la fila abierta; los avisos intermedios la mantienen abierta; un Stop la lleva a cerrada por el BNG; 35 minutos sin avisos la pasan a dudosa, de donde vuelve a abierta si llega un aviso o pasa a cerrada por el servidor a los 50 minutos; un Accounting-On, un Start nuevo de la misma línea o la misma dirección en otra sesión la cierran por el servidor">
+  <defs>
+    <marker id="a93-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--muted)"/></marker>
+    <marker id="a93-fl-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+    <marker id="a93-fl-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--warm)"/></marker>
+  </defs>
+  <circle cx="50" cy="140" r="9" style="fill:var(--ink)"/>
+  <path d="M60 140 H158" class="ln s-apl" style="stroke-width:2" marker-end="url(#a93-fl-apl)"/>
+  <text x="74" y="130" class="t t-s t-mono k-apl">Start</text>
+
+  <rect x="160" y="110" width="170" height="60" rx="30" class="c-enl"/>
+  <text x="245" y="138" text-anchor="middle" class="t t-b">abierta</text>
+  <text x="245" y="156" text-anchor="middle" class="t t-s">avisos cada 15 min</text>
+  <path d="M215 110 C205 66, 285 66, 275 108" class="ln s-apl" style="stroke-width:1.8" marker-end="url(#a93-fl-apl)"/>
+  <text x="245" y="60" text-anchor="middle" class="t t-s t-mono k-apl">Interim-Update</text>
+
+  <rect x="620" y="110" width="210" height="60" rx="30" class="caja"/>
+  <text x="725" y="138" text-anchor="middle" class="t t-b">cerrada por el BNG</text>
+  <text x="725" y="156" text-anchor="middle" class="t t-s t-m">fin y motivo del equipo</text>
+  <path d="M330 140 H618" class="ln s-apl" style="stroke-width:2" marker-end="url(#a93-fl-apl)"/>
+  <text x="474" y="130" text-anchor="middle" class="t t-s"><tspan class="t-mono k-apl">Stop</tspan> · Lost-Carrier, User-Request…</text>
+
+  <rect x="160" y="270" width="170" height="60" rx="30" class="c-fis"/>
+  <text x="245" y="298" text-anchor="middle" class="t t-b">dudosa</text>
+  <text x="245" y="316" text-anchor="middle" class="t t-s">sin avisos</text>
+  <path d="M215 170 V268" class="ln" style="stroke-width:1.8" marker-end="url(#a93-fl)"/>
+  <text x="205" y="214" text-anchor="end" class="t t-s">35 min</text>
+  <text x="205" y="228" text-anchor="end" class="t t-s">de silencio</text>
+  <path d="M275 268 V172" class="ln s-apl" style="stroke-width:1.8" marker-end="url(#a93-fl-apl)"/>
+  <text x="285" y="214" class="t t-s">llega</text>
+  <text x="285" y="228" class="t t-s">un aviso</text>
+
+  <rect x="620" y="270" width="210" height="60" rx="30" class="caja" style="stroke:var(--warm);stroke-width:2"/>
+  <text x="725" y="298" text-anchor="middle" class="t t-b">cerrada por el servidor</text>
+  <text x="725" y="316" text-anchor="middle" class="t t-s t-m">fin estimado, con su causa</text>
+  <path d="M330 300 H618" class="ln" style="stroke:var(--warm);stroke-width:2" marker-end="url(#a93-fl-w)"/>
+  <text x="474" y="320" text-anchor="middle" class="t t-s">50 min de silencio</text>
+  <path d="M600 222 C612 240, 624 256, 648 270" class="ln ln-d" style="stroke:var(--warm);stroke-width:1.8" marker-end="url(#a93-fl-w)"/>
+  <path d="M330 160 C360 180, 380 200, 402 214" class="ln ln-d" style="stroke:var(--warm);stroke-width:1.8"/>
+  <rect x="402" y="188" width="198" height="64" rx="8" class="caja"/>
+  <text x="501" y="206" text-anchor="middle" class="t t-s"><tspan class="t-mono">Accounting-On</tspan> del BNG</text>
+  <text x="501" y="222" text-anchor="middle" class="t t-s"><tspan class="t-mono">Start</tspan> nuevo de la misma línea</text>
+  <text x="501" y="238" text-anchor="middle" class="t t-s">la dirección, en otra sesión</text>
+  <text x="480" y="378" text-anchor="middle" class="t t-s t-m">El fin que pone el servidor es la hora del último aviso: un mínimo, no la verdad. Si el Stop llega tarde, lo corrige.</text>
+  <text x="480" y="398" text-anchor="middle" class="t t-s t-m">Verde: la sesión existe. Naranja: el servidor duda. Borde naranja: la cerró el servidor, no el BNG.</text>
+</svg></div><figcaption><b>La vida de una fila en la tabla de sesiones.</b> Cuatro estados en recuadros: abierta, dudosa, cerrada por el BNG y cerrada por el servidor. Un Start crea la fila abierta. Cada aviso intermedio la mantiene abierta (flecha que vuelve sobre sí misma). Un Stop la lleva a «cerrada por el BNG», con el motivo que manda el equipo. Si pasan 35 minutos sin avisos, pasa a dudosa; si llega un aviso, vuelve a abierta; si pasan 50, se cierra por el servidor con la hora del último aviso como fin. Tres flechas más llevan directo de abierta o dudosa a «cerrada por el servidor»: un Accounting-On del mismo BNG, un Start nuevo de la misma línea y la misma dirección en otra sesión. Abajo, en gris, la regla: el fin que pone el servidor es una estimación, y queda marcado como tal.</figcaption></figure><div class="prose"><h3>Cómo se cierran</h3><p>Cerrar una fantasma no es borrarla. El procesador escribe en el historial un fin <b>estimado</b>, la hora del último aviso, con un motivo propio que no se confunda con los de la norma (<code>cerrada-por-servidor</code>) y la causa (<code>silencio</code>, <code>start-nuevo</code>, <code>direccion-reusada</code>). Si después llega el Stop verdadero, corrige el fin. La marca importa: para finanzas, el consumo de esa sesión es un mínimo; para el área legal, «terminó entre las 21:30 y las 22:20» no es lo mismo que «terminó a las 21:30».</p><p>Prueba el procesador con un flujo de registros como los que llegan de verdad: desordenados, con huecos y con copias.</p></div><div class="lab" id="09-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Reconstruye la sesión</h3></div><p class="hint">Llegan, en este orden, los registros de una noche de cuatro líneas de Las Acacias. Procésalos de a uno o todos juntos y mira cómo se arma la línea de tiempo de cada línea y la tabla de sesiones vivas. Activa o desactiva el descarte de repetidos, el orden por hora del evento y el cierre por silencio, y mira qué cambia: cuántas sesiones fantasma quedan, qué consumo se calcula y a qué BNG mandaría hoy un CoA el servicio de órdenes.</p><style>
+[id="09-lab-1"] .c9a-ops{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:8px 18px;font:500 .86rem var(--f-display)}
+[id="09-lab-1"] .c9a-ops label{display:flex;gap:8px;align-items:center}
+[id="09-lab-1"] .c9a-ops select{font:inherit;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+[id="09-lab-1"] svg{display:block;width:100%;height:auto;min-width:560px;font-family:var(--f-display)}
+[id="09-lab-1"] .c9a-tx{fill:var(--muted);font-size:12px}
+[id="09-lab-1"] .c9a-tb{fill:var(--ink);font:600 12px var(--f-mono)}
+[id="09-lab-1"] .c9a-eje{stroke:var(--line);stroke-width:1}
+[id="09-lab-1"] .c9a-ab{fill:var(--good-soft);stroke:var(--good);stroke-width:1.5}
+[id="09-lab-1"] .c9a-bng{fill:var(--grid);stroke:var(--muted);stroke-width:1}
+[id="09-lab-1"] .c9a-srv{fill:url(#c9a-raya);stroke:var(--warm);stroke-width:1.5}
+[id="09-lab-1"] .c9a-fan{fill:var(--warm-soft);stroke:var(--warm);stroke-width:2;stroke-dasharray:5 3}
+[id="09-lab-1"] .c9a-ahora{stroke:var(--accent);stroke-width:2}
+[id="09-lab-1"] .c9a-lista{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+[id="09-lab-1"] table{border-collapse:collapse;width:100%;font:12px var(--f-mono)}
+[id="09-lab-1"] th,[id="09-lab-1"] td{padding:3px 6px;border-bottom:1px solid var(--grid);text-align:left;white-space:nowrap}
+[id="09-lab-1"] th{position:sticky;top:0;background:var(--paper);font-family:var(--f-display);font-weight:600}
+[id="09-lab-1"] tr.c9a-hecho td{color:var(--muted)}
+[id="09-lab-1"] tr.c9a-act td{background:var(--accent-soft);color:var(--ink)}
+[id="09-lab-1"] .c9a-tag{font-family:var(--f-display);font-size:11px;color:var(--warm);font-weight:600}
+[id="09-lab-1"] .c9a-ok{font-family:var(--f-display);font-size:11px;color:var(--good);font-weight:600}
+</style>
+<div class="c9a-ops">
+  <label><input type="checkbox" id="c9a-orden"> Ordenar por hora del evento</label>
+  <label><input type="checkbox" id="c9a-dup"> Descartar repetidos</label>
+  <label><input type="checkbox" id="c9a-start"> Cerrar la vieja si llega un Start de la misma línea</label>
+  <label>Cerrar por silencio
+    <select id="c9a-sil" aria-label="Cerrar sesiones por silencio">
+      <option value="0">nunca</option><option value="2">tras 2 intervalos</option><option value="3">tras 3 intervalos</option>
+    </select></label>
+</div>
+<div class="btns">
+  <button type="button" id="c9a-uno">Procesar el siguiente</button>
+  <button type="button" id="c9a-todo">Procesar todos</button>
+  <button type="button" id="c9a-rei">Reiniciar</button>
+</div>
+<div class="lab-desliza" style="overflow-x:auto"><svg id="c9a-svg" viewBox="0 0 640 250" role="img" aria-label="Línea de tiempo de las sesiones de cuatro líneas de Las Acacias entre las 20:00 y las 24:00"></svg></div>
+<div class="legend"><span><i style="background:var(--good)"></i>abierta</span><span><i style="background:var(--muted)"></i>cerrada por el BNG</span><span><i style="background:var(--warm)"></i>cerrada por el servidor (rayada) o fantasma (punteada)</span></div>
+<div class="readout texto" id="c9a-out" aria-live="polite"></div>
+<div class="c9a-lista"><table><thead><tr><th>llega</th><th>evento</th><th>BNG</th><th>sesión</th><th>línea</th><th>tipo</th><th>total</th><th></th></tr></thead><tbody id="c9a-tb"></tbody></table></div>
+<p class="hint">Avisos cada 15 minutos. Las horas son locales; el total es lo que bajó la sesión desde su inicio, en GB. Detrás del lab hay una verdad que el procesador no conoce: a medianoche solo sigue viva la sesión de Elena en <code>BNG-NORTE-2</code>.</p></div></section>
+<section><h2>Contadores que se desbordan: bytes, gigawords y la suma correcta</h2><div class="prose"><p>Los contadores de bytes de una sesión son <code>Acct-Input-Octets</code> (lo que <b>entró</b> al BNG desde la casa: la subida) y <code>Acct-Output-Octets</code> (lo que <b>salió</b> hacia la casa: la bajada). Cada aviso trae el total desde el inicio de la sesión, no lo de los últimos quince minutos. Y cada uno es un número de 32 bits: llega como máximo a 4 294 967 295 bytes, unos 4,3 GB, y vuelve a cero.</p><p>Para no perder las vueltas, la <a href="https://www.rfc-editor.org/rfc/rfc2869" target="_blank" rel="noopener">RFC 2869</a> agregó <code>Acct-Input-Gigawords</code> y <code>Acct-Output-Gigawords</code>, que cuentan cuántas veces dio la vuelta cada contador. El total real se arma así:</p><p><b>bytes = gigawords × 2³² + octets</b></p><p>El curso BNG muestra el error de lectura. Para quien programa el procesador, la pregunta interesante es otra: <b>¿cuánto tarda en dar la vuelta?</b> Un contador de 32 bits se llena con 2³² bytes, que son unos 34 400 millones de bits. A 500 Mbps sostenidos, eso son <b>69 segundos</b>. A 200 Mbps, 172 segundos. El aviso, en cambio, llega cada 900. Entre un aviso y el siguiente, el contador de bajada de Elena, con el plan de 500 y una descarga grande, puede dar trece vueltas.</p><p>Eso cierra la puerta a un truco frecuente cuando un BNG no manda gigawords: restar dos avisos «con módulo 2³²», suponiendo que si el número bajó es porque dio una vuelta. Solo funciona si entre dos avisos hay <b>como mucho una vuelta</b>, y con 69 segundos por vuelta ni el mínimo de la norma, 60 segundos, alcanza con holgura. La única salida correcta es leer los gigawords; si una marca no los manda, se enciende la opción en el equipo y se prueba antes de facturar nada.</p><h3>Del total al consumo de un día</h3><p>Con los totales bien armados todavía queda una trampa: el consumo de un <b>día</b> no es el total de una sesión. Una sesión de IPoE puede durar semanas. El consumo del lunes es la diferencia entre el total del último aviso del lunes y el del último aviso del domingo, calculada por sesión y sumada por cliente. Tres reglas lo hacen robusto:</p><ol class="steps"><li><span><b>Diferencias, nunca sumas de totales.</b> Sumar los avisos es el error más común: con 96 avisos al día, multiplica el consumo por cincuenta.</span></li><li><span><b>Si el total baja, es una anomalía.</b> Se registra y se toma el total nuevo como consumo desde cero, en lugar de inventar una diferencia negativa.</span></li><li><span><b>El repetido no suma.</b> Como cada aviso trae totales, procesar dos veces el mismo no cambia nada si se calcula por diferencia con el último guardado. Esa es otra ventaja de los contadores acumulados: hacen que el procesador sea <b>idempotente</b> (que aplicar dos veces lo mismo dé el mismo resultado), igual que las órdenes del capítulo 08.</span></li></ol><p>Este programa corto aplica las tres reglas a los avisos de una sesión. Úsalo para jugar con los números del laboratorio que sigue.</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">M = 2**32</span>
+<span class="ln"></span>
+<span class="ln">def total(gigawords, octets):</span>
+<span class="ln">    return gigawords * M + octets</span>
+<span class="ln"></span>
+<span class="ln">def consumo_por_diferencias(avisos):</span>
+<span class="ln">    """avisos: lista de (gigawords, octets) en orden de tiempo de sesión."""</span>
+<span class="ln">    anterior, suma = 0, 0</span>
+<span class="ln">    for gw, oc in avisos:</span>
+<span class="ln">        actual = total(gw, oc)</span>
+<span class="ln">        if actual &lt; anterior:          # el total bajó: anomalía, otra sesión</span>
+<span class="ln">            suma += actual</span>
+<span class="ln">        else:</span>
+<span class="ln">            suma += actual - anterior  # repetido: diferencia cero</span>
+<span class="ln">        anterior = actual</span>
+<span class="ln">    return suma</span>
+<span class="ln"></span>
+<span class="ln">avisos = [(0, 3_200_000_000), (13, 1_000_000_000), (13, 1_000_000_000), (26, 2_500_000_000)]</span>
+<span class="ln">print(consumo_por_diferencias(avisos) / 1e9, "GB")</span>
+<span class="ln">print(sum(oc for _, oc in avisos) / 1e9, "GB si se suman los octets y se ignoran los gigawords")</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El primer resultado da unos 114 GB, que es lo que bajó la sesión. El segundo da 7,7 GB, una cifra que no se parece a nada: así nacen los consumos imposibles del mensaje de finanzas.</p></div><div class="lab" id="09-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>El contador que da la vuelta</h3></div><p class="hint">Elige la velocidad promedio de un cliente de Las Acacias, el intervalo de los avisos y cuántas horas dura la sesión. Mira el contador de 32 bits subir y volver a cero, y compara tres maneras de calcular el consumo: leer solo los octets del último aviso, restar avisos «con módulo» sin gigawords y armar el total con los gigawords. Fíjate en el momento en que la segunda deja de funcionar.</p><style>
+[id="09-lab-2"] svg{display:block;width:100%;height:auto;min-width:540px;font-family:var(--f-display)}
+[id="09-lab-2"] .c9b-eje{stroke:var(--line);stroke-width:1}
+[id="09-lab-2"] .c9b-tx{fill:var(--muted);font-size:12px}
+[id="09-lab-2"] .c9b-real{stroke:var(--good);stroke-width:3;fill:none}
+[id="09-lab-2"] .c9b-mod{stroke:var(--accent);stroke-width:2.2;fill:none;stroke-dasharray:6 4}
+[id="09-lab-2"] .c9b-oct{stroke:var(--warm);stroke-width:2.2;fill:none}
+[id="09-lab-2"] .c9b-saw{stroke:var(--warm);stroke-width:1.6;fill:none}
+[id="09-lab-2"] .c9b-av{fill:var(--ink)}
+[id="09-lab-2"] .c9b-avl{stroke:var(--ink);stroke-width:1;stroke-dasharray:2 3}
+</style>
+<div class="ctls">
+  <label class="ctl">Velocidad promedio de la sesión <output id="c9b-vv">300 Mbps</output><input type="range" id="c9b-v" min="10" max="1000" step="10" value="300" aria-label="Velocidad promedio de la sesión en Mbps"></label>
+  <label class="ctl">Intervalo de los avisos <output id="c9b-iv">15 min</output><input type="range" id="c9b-i" min="0" max="5" step="1" value="3" aria-label="Intervalo de los avisos intermedios"></label>
+  <label class="ctl">Duración de la sesión <output id="c9b-dv">6 h</output><input type="range" id="c9b-d" min="1" max="48" step="1" value="6" aria-label="Duración de la sesión en horas"></label>
+</div>
+<div class="btns" role="group" aria-label="Planes de ejemplo">
+  <button type="button" data-v="200">Hogar 200 a pleno</button>
+  <button type="button" data-v="500">Hogar 500 a pleno</button>
+  <button type="button" data-v="30">Uso típico de una noche</button>
+</div>
+<div class="lab-desliza" style="overflow-x:auto"><svg id="c9b-g1" viewBox="0 0 600 220" role="img" aria-label="Consumo acumulado de la sesión según tres métodos de cálculo"></svg></div>
+<div class="legend"><span><i style="background:var(--good)"></i>real = gigawords × 2³² + octets</span><span><i style="background:var(--accent)"></i>restar avisos con módulo 2³²</span><span><i style="background:var(--warm)"></i>solo los octets</span></div>
+<div class="lab-desliza" style="overflow-x:auto"><svg id="c9b-g2" viewBox="0 0 600 150" role="img" aria-label="El contador de 32 bits durante los dos primeros intervalos, con los puntos que informa cada aviso"></svg></div>
+<div class="readout texto" id="c9b-out" aria-live="polite"></div>
+<p class="hint">Abajo, un acercamiento a los dos primeros intervalos: el diente de sierra es el contador <code>Acct-Output-Octets</code>, que vuelve a cero cada 4,29 GB, y los puntos son lo único que ve el servidor.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Mira la contabilidad del BNG simulado: gigawords y sesiones fantasma</h3></div><p>Vas a levantar el servidor RADIUS y el BNG simulado del proyecto <code>politicas-bng-ejemplo</code>, cargarle tráfico a la sesión de Elena para que su contador dé la vuelta y cortar la luz de 40 casas sin que lleguen sus Stop. Necesitas el proyecto instalado como dice su <code>README.md</code>, con su entorno virtual activado, y tres terminales.</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-c"># Terminal 1: la base de Las Acacias y el servidor RADIUS (queda corriendo)</div><div class="cmd-l"><code>python -m radius_servidor init --borrar</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor --auth 1812 --acct 1813</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-c"># Terminal 2: el BNG simulado, con avisos cada 20 segundos (queda corriendo)</div><div class="cmd-l"><code>python -m bng_simulado --nombre BNG-NORTE-1 --marca X --secreto secreto-norte-1 --coa 3799 --netconf 8302 --interim 20</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-c"># Terminal 3: la sesión de Elena, 5 GB de tráfico y un aviso ya</div><div class="cmd-l"><code>python -m bng_simulado.control sesion 48211</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m bng_simulado.control trafico 48211 --gb 5</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m bng_simulado.control interim</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor sesiones --cliente 48211</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-c"># Terminal 3: se corta la luz en 40 casas y sus Stop no llegan</div><div class="cmd-l"><code>python -m bng_simulado.control cortar-luz --casas 40 --sin-stop</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor fantasmas --intervalo 20</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor fantasmas --intervalo 20 --cerrar</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor quien-tenia --ip 100.64.12.37</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m bng_simulado.control volver-luz</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span><code>sesion 48211</code> muestra la sesión de Elena (cliente 48211): su <code>Acct-Session-Id</code>, su línea <code>OLT-NORTE-1 xpon 0/5/3:1</code> y su dirección, <code>100.64.12.37</code>. <code>trafico</code> le suma 5 GB.</span></li><li><span>Después de <code>interim</code>, mira en la terminal 1 la línea del aviso de Elena y compárala con lo que muestra <code>sesiones</code>.</span></li><li><span>Después de cortar la luz, corre <code>fantasmas</code> enseguida y otra vez al cabo de un minuto.</span></li><li><span>Cierra las fantasmas, pregunta quién tenía la dirección de Elena y devuélveles la luz a las casas.</span></li></ol><p><b>Qué observar:</b> con 5 GB, el contador de bajada pasó de 4 294 967 295 bytes: el servidor lo informa como una vuelta de gigawords más los octets, y <code>sesiones</code> muestra unos 5 GB, no 0,8. Recién cortada la luz no hay fantasmas, porque no pasó ni un intervalo; al minuto (dos intervalos y medio de 20 segundos, el criterio del proyecto) aparecen las 40 sesiones sin avisos, y <code>--cerrar</code> las cierra. Es el silencio de la sección de las fantasmas, con un intervalo corto para no esperar media hora. La sección de este capítulo en el <code>README.md</code> del proyecto agrega más casos (un aviso sin gigawords, un aviso sin Start) y las soluciones <code>soluciones/cap09/linea_de_tiempo.py</code> y <code>contador_que_da_la_vuelta.py</code>.</p></div></section>
+<section><h2>Retención y consultas: quién tenía esta dirección a esta hora</h2><div class="prose"><p>El historial de sesiones contesta una pregunta que llega por la vía legal: <b>«¿qué cliente tenía la dirección <code>100.64.12.37</code> el martes a las 21:47?»</b>. Los registros del <b>CGNAT</b> (<i>Carrier-Grade NAT</i>, traducción de direcciones de nivel de operador), que convierten una dirección pública y un puerto en la dirección compartida, son del BNG y están en el capítulo <a href="https://aaramirez.github.io/bng/09-cgnat.html" target="_blank" rel="noopener">«CGNAT» del curso BNG</a>. Aquí empieza la segunda mitad de esa búsqueda: con la dirección compartida y la hora, encontrar la sesión.</p><p>La consulta es la de un intervalo que contiene un instante:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">SELECT bng, acct_session_id, cuenta, inicio, fin, fin_estimado</span>
+<span class="ln">FROM sesiones_historial</span>
+<span class="ln">WHERE direccion = '100.64.12.37'</span>
+<span class="ln">  AND inicio &lt;= '2026-11-25T01:47:00Z'</span>
+<span class="ln">  AND (fin IS NULL OR fin &gt;= '2026-11-25T01:47:00Z');</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Fíjate en la hora: el martes a las 21:47 en la zona horaria del operador (UTC−4 en este ejemplo) son las 01:47 del miércoles en <b>UTC</b> (<i>Coordinated Universal Time</i>, tiempo universal coordinado). La regla de oro de cualquier historial es <b>guardar todo en UTC y convertir solo al mostrar</b>. Un historial con horas locales se rompe dos veces al año en los países con cambio de horario, y una conversión olvidada lleva a la fila equivocada, que en un pedido judicial es una persona inocente.</p></div><figure class="fig fig-esquema" id="09-diagrama-4"><div class="lienzo"><svg viewBox="0 0 960 400" style="min-width:760px" role="img" aria-label="Línea de tiempo de la dirección 100.64.12.37 entre las 18:00 y las 02:00, hora local, con la hora UTC debajo: la tuvo la línea 0/5/3:1 hasta las 20:12, la línea 0/5/3:8 de 20:40 a 23:05 y otra vez la 0/5/3:1 desde las 23:30; la consulta de las 21:47 cae en la sesión de la línea 0/5/3:8. Abajo, el mismo caso con un fin estimado: la consulta cae en la zona rayada y la respuesta lleva una advertencia">
+  <defs>
+    <pattern id="a94-raya" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" style="fill:var(--card)"/><line x1="0" y1="0" x2="0" y2="8" style="stroke:var(--warm);stroke-width:3"/></pattern>
+  </defs>
+  <text x="20" y="28" class="t t-b">La dirección <tspan class="t-mono">100.64.12.37</tspan> en una noche</text>
+
+  <line x1="80" y1="70" x2="900" y2="70" class="ln"/>
+  <g class="t t-s t-m" text-anchor="middle">
+    <text x="80" y="60">18:00</text><text x="182.5" y="60">19:00</text><text x="285" y="60">20:00</text><text x="387.5" y="60">21:00</text><text x="490" y="60">22:00</text><text x="592.5" y="60">23:00</text><text x="695" y="60">00:00</text><text x="797.5" y="60">01:00</text><text x="900" y="60">02:00</text>
+  </g>
+  <text x="20" y="64" class="t t-xs t-b t-m">LOCAL</text>
+
+  <text x="20" y="114" class="t t-s t-b">Sesiones</text>
+  <rect x="80" y="96" width="225.5" height="30" rx="5" class="c-enl"/>
+  <text x="192" y="116" text-anchor="middle" class="t t-s t-mono">0/5/3:1 · hasta 20:12</text>
+  <rect x="353.3" y="96" width="248.6" height="30" rx="5" class="c-red"/>
+  <text x="477" y="116" text-anchor="middle" class="t t-s t-mono t-b">0/5/3:8 · 20:40 a 23:05</text>
+  <rect x="644.4" y="96" width="255.6" height="30" rx="5" class="c-enl"/>
+  <text x="772" y="116" text-anchor="middle" class="t t-s t-mono">0/5/3:1 · desde 23:30</text>
+
+  <line x1="467.8" y1="78" x2="467.8" y2="94" style="stroke:var(--warm);stroke-width:2.4"/><line x1="467.8" y1="128" x2="467.8" y2="176" style="stroke:var(--warm);stroke-width:2.4"/><path d="M461 88 h13 l-6.5 7z" style="fill:var(--warm)"/>
+  <text x="474" y="152" class="t t-s t-b" style="fill:var(--warm)">martes 21:47 local</text>
+  <text x="474" y="168" class="t t-s t-mono" style="fill:var(--warm)">= 2026-11-25T01:47:00Z</text>
+
+  <line x1="80" y1="196" x2="900" y2="196" class="ln"/>
+  <g class="t t-s t-m" text-anchor="middle">
+    <text x="80" y="214">22:00</text><text x="182.5" y="214">23:00</text><text x="285" y="214">00:00</text><text x="387.5" y="214">01:00</text><text x="490" y="214">02:00</text><text x="592.5" y="214">03:00</text><text x="695" y="214">04:00</text><text x="797.5" y="214">05:00</text><text x="900" y="214">06:00</text>
+  </g>
+  <text x="20" y="214" class="t t-xs t-b t-m">UTC</text>
+
+  <text x="20" y="262" class="t t-s t-b">Si el Stop</text>
+  <text x="20" y="276" class="t t-s t-b">no llegó</text>
+  <rect x="353.3" y="250" width="79.6" height="30" rx="5" class="c-red"/>
+  <rect x="432.9" y="250" width="102.9" height="30" style="fill:url(#a94-raya);stroke:var(--warm)"/>
+  <text x="392" y="300" text-anchor="middle" class="t t-s">último aviso 21:30</text>
+  <text x="560" y="300" class="t t-s">fin estimado: el corte real cayó en la zona rayada</text>
+  <line x1="467.8" y1="238" x2="467.8" y2="290" style="stroke:var(--warm);stroke-width:2.4"/>
+
+  <rect x="80" y="324" width="820" height="56" rx="8" class="caja"/>
+  <text x="96" y="346" class="t t-s"><tspan class="t-b">Respuesta de arriba:</tspan> línea <tspan class="t-mono">OLT-NORTE-1 xpon 0/5/3:8</tspan>, sesión con inicio y fin informados por el BNG.</text>
+  <text x="96" y="366" class="t t-s"><tspan class="t-b">Respuesta de abajo:</tspan> la misma línea, con la advertencia «fin estimado»: la sesión pudo terminar antes de las 21:47.</text>
+</svg></div><figcaption><b>La dirección <code>100.64.12.37</code> en una noche.</b> Una línea de tiempo de 18:00 a 02:00, hora local, con la hora UTC debajo. Tres barras en la misma fila, porque la dirección pasó por tres sesiones: la de la línea <code>0/5/3:1</code> hasta las 20:12, la de la línea <code>0/5/3:8</code> de 20:40 a 23:05 y otra vez la <code>0/5/3:1</code> desde las 23:30. Una línea vertical marca las 21:47 y cae sobre la segunda barra: esa es la respuesta. Abajo, el mismo dibujo con una barra cuyo fin es estimado (rayada): si la consulta cae en la zona rayada, la respuesta lleva la advertencia «fin estimado».</figcaption></figure><div class="prose"><p>Dos decisiones de diseño completan esta parte:</p><ul><li><b>Cuánto se guarda.</b> El plazo lo fija la regulación de cada país. Lo habitual es <b>particionar</b> el historial por mes, para que borrar lo vencido sea tirar una partición entera y no un <code>DELETE</code> de millones de filas.</li><li><b>Quién consulta.</b> El historial tiene datos personales: qué línea, a qué hora, con qué dirección. Las consultas legales pasan por una pantalla aparte, con registro de quién preguntó qué; el <a href="14-seguridad.html">capítulo 14</a> trata esa auditoría.</li></ul></div></section>
+<section><h2>Entregar el consumo al BSS sin bloquear al servidor RADIUS</h2><div class="prose"><p>El último consumidor es el BSS. Hay planes con cuota, reportes de uso para el cliente y, en prepago, saldos que se descuentan. Facturar es tarea del <a href="https://aaramirez.github.io/bss/temario.html" target="_blank" rel="noopener">curso BSS</a>; aquí solo importa <b>cómo se le entrega el dato</b> sin poner en riesgo lo demás.</p><p>La tentación es llamar a la <b>API</b> (<i>Application Programming Interface</i>, interfaz de programación) del BSS con cada aviso: cincuenta y seis llamadas por segundo por BNG a un sistema que no fue hecho para eso. El día que el BSS esté en mantenimiento, el receptor dejará de contestar y la contabilidad entera se atrasará.</p><p>La forma correcta tiene tres piezas:</p><ol class="steps"><li><span><b>Agregar antes de entregar.</b> El procesador acumula, por cuenta y por día, la suma de diferencias de la sección anterior. Cincuenta mil sesiones generan millones de avisos al día, pero solo cincuenta mil filas de consumo diario.</span></li><li><span><b>Una cola entre los dos.</b> Cada hora (o al cerrar el día), el procesador publica los totales en una <b>cola de mensajes</b> (<i>message queue</i>), y el BSS los lee a su ritmo. Si el BSS está caído, la cola espera; el servidor RADIUS ni se entera. Es el mismo patrón de la cola del servicio de órdenes, ahora en sentido contrario.</span></li><li><span><b>Mensajes que se pueden repetir.</b> Cada mensaje lleva su llave (cuenta, día y versión) y el total del día, no un incremento. Si el BSS lo recibe dos veces, o si el procesador lo recalcula porque llegó un Stop tardío, el BSS reemplaza la cifra en lugar de sumarla.</span></li></ol><p>Para prepago, donde el saldo puede vencer a media sesión, el camino es otro: el BSS no espera la contabilidad para cortar, sino que el servidor RADIUS da al abrir la sesión un tiempo o una cuota y el BNG la cierra solo al cumplirse, como se vio en el capítulo 08. La contabilidad confirma después lo que pasó.</p></div><div class="caso"><b>Un caso real</b><p>Un operador FTTH de la región calculaba el consumo mensual sumando todos los avisos intermedios de cada cliente, porque el primer informe se había hecho así «para probar». Durante meses nadie lo notó. Cuando el operador lanzó un plan con cuota, los primeros clientes recibieron avisos de «cuota agotada» al segundo día. La corrección fue doble: calcular por diferencias entre avisos y marcar como estimado todo consumo de sesiones cerradas por silencio. Desde entonces, cada cambio en el cálculo se prueba contra una semana de registros reales guardados en el diario crudo, que se puede volver a procesar entera.</p></div><div class="ml"><b>En la práctica</b><p>Cuando un cliente reclama «según ustedes no estoy conectado» o «me cobran un consumo que no hice», la tabla de sesiones y el historial son lo primero que mira soporte, y conviene saber leerlos. Una sesión marcada como cerrada por el servidor dice que el Stop no llegó: el fin es aproximado. Dos sesiones abiertas para la misma línea dicen que hay una fantasma, y que cualquier CoA puede ir al lugar equivocado hasta que se limpie. Y un consumo que cae justo cerca de 4,3 GB, o de un múltiplo, es la firma de un contador leído sin gigawords.</p></div><div class="prose"><p>Las tres sesiones de Elena se cerraron en cuanto el procesador aprendió las reglas de este capítulo: la del reinicio, por el Accounting-On que el BNG ahora manda; la del paso al gemelo, por el Start nuevo de la misma línea. El CoA de la <code>OS-80455</code> llegó al BNG correcto al segundo intento. La idea con la que cierra este capítulo es la que ordena todo lo demás: <b>la contabilidad es un flujo de eventos que llega incompleto y desordenado; se guarda tal cual y se reconstruye con cuidado.</b></p></div><div class="quiz"><h3>Pruébate</h3><details><summary>¿Por qué el receptor de contabilidad escribe el registro en el diario antes de contestar, y no al revés?</summary><p>Porque la <a href="https://www.rfc-editor.org/rfc/rfc2866" target="_blank" rel="noopener">RFC 2866</a> prohíbe contestar si no se pudo registrar: con la respuesta, el BNG da el registro por entregado y lo borra, y si el servidor lo pierde después ya no lo tiene nadie.</p></details><details><summary>¿Por qué no sirve el identificador del paquete RADIUS para reconocer un aviso repetido?</summary><p>Porque al reintentar, el BNG puede actualizar <code>Acct-Delay-Time</code>, y entonces la norma le exige usar un identificador nuevo. El repetido se reconoce por el contenido: mismo BNG, misma sesión, mismo tipo y mismo tiempo de sesión.</p></details><details><summary>¿Cuál es la llave de una sesión en la tabla de sesiones vivas y por qué no basta el <code>Acct-Session-Id</code>?</summary><p>El par BNG y <code>Acct-Session-Id</code>, porque el identificador es único solo dentro de cada BNG y dos equipos pueden repetirlo.</p></details><details><summary>Con 50 000 sesiones y avisos cada 900 segundos, ¿cuántos registros por segundo recibe el servidor, sin contar inicios y fines?</summary><p>50 000 ÷ 900 ≈ 56 registros por segundo.</p></details><details><summary>¿Cuánto tarda en dar la vuelta un contador de 32 bits a 500 Mbps, y qué consecuencia tiene para calcular el consumo sin gigawords?</summary><p>Unos 69 segundos (2³² × 8 ÷ 500 millones). Como el aviso llega cada 900 segundos, entre dos avisos hay muchas vueltas y es imposible reconstruirlas restando con módulo: hacen falta los gigawords.</p></details><details><summary>Una sesión se cierra por silencio. ¿Qué hora de fin se guarda y por qué se marca?</summary><p>La del último aviso recibido, marcada como estimada, porque entre ese aviso y el corte real hubo tiempo y tráfico que nadie registró.</p></details></div><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es un número entero de 32 bits sin signo y por qué 2³² es 4 294 967 296?<small>Pista: busca «entero sin signo 32 bits rango».</small></li><li>¿Qué diferencia hay entre <code>NAS-Identifier</code> y <code>NAS-IP-Address</code>, y cuál conviene usar como llave cuando un BNG tiene varias direcciones?<small>Pista: busca «NAS-Identifier NAS-IP-Address <a href="https://www.rfc-editor.org/rfc/rfc2865" target="_blank" rel="noopener">RFC 2865</a>».</small></li><li>¿Qué es un registro de escritura anticipada (<i>write-ahead log</i>) y por qué lo usan las bases de datos para no perder datos en un corte de luz?<small>Pista: busca «write-ahead logging».</small></li><li>¿Qué es el formato de hora ISO 8601 y qué significa la «Z» al final de <code>2026-11-25T01:47:00Z</code>?<small>Pista: busca «ISO 8601 UTC Zulu».</small></li><li>¿Qué es el particionado de tablas en una base de datos como PostgreSQL y en qué se diferencia de un índice?<small>Pista: busca «PostgreSQL table partitioning».</small></li></ol></div><div class="vids"><span>Para saber más</span><a class="vid" href="https://www.rfc-editor.org/rfc/rfc2866" target="_blank" rel="noopener">RFC 2866: RADIUS Accounting (inglés) <small>norma</small></a><a class="vid" href="https://www.rfc-editor.org/rfc/rfc2869" target="_blank" rel="noopener">RFC 2869: RADIUS Extensions, con Acct-Interim-Interval y los gigawords (inglés) <small>norma</small></a><a class="vid" href="https://aaramirez.github.io/bng/05-radius.html" target="_blank" rel="noopener">RADIUS a fondo, capítulo del curso BNG <small>lectura</small></a><a class="vid" href="https://aaramirez.github.io/bng/09-cgnat.html" target="_blank" rel="noopener">CGNAT y los registros para la justicia, capítulo del curso BNG <small>lectura</small></a><a class="vid" href="https://aaramirez.github.io/telco/20-aaa-y-radius.html" target="_blank" rel="noopener">AAA y RADIUS, capítulo 20 de Cómo funciona un telco <small>lectura</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const LIN={1:'0/5/3:1',5:'0/5/3:5',8:'0/5/3:8',12:'0/5/3:12'};
+  const NOM={1:'Elena',5:'Carmen',8:'línea 8',12:'línea 12'};
+  const FIN=240, IV=15;
+  // Registros: t = minuto del evento desde las 20:00; ll = minuto de llegada
+  const R=[];
+  function add(t,l,bng,sid,tipo,tot,o){o=o||{};R.push({t:t,ll:o.ll!=null?o.ll:t+0.1,l:l,bng:bng,sid:sid,tipo:tipo,tot:tot,nota:o.nota||''});}
+  const r1=x=>Math.round(x*10)/10;
+  const g1=x=>x.toLocaleString('es',{minimumFractionDigits:1,maximumFractionDigits:1});
+  // Elena: BNG-NORTE-1 hasta el paso al gemelo (min 70), después BNG-NORTE-2 con otro identificador
+  add(0,1,'NORTE-1','N1-000075','Start',0);
+  [15,30,45,60].forEach(t=>add(t,1,'NORTE-1','N1-000075','Interim',r1(t*0.1)));
+  add(72,1,'NORTE-2','N2-000075','Start',0);
+  for(let t=87;t<=237;t+=IV)add(t,1,'NORTE-2','N2-000075','Interim',r1((t-72)*0.1));
+  // Carmen: un aviso repetido y el último aviso llega después del Stop
+  add(10,5,'NORTE-1','N1-000079','Start',0);
+  for(let t=25;t<=115;t+=IV){
+    if(t===115)add(t,5,'NORTE-1','N1-000079','Interim',r1((t-10)*0.08),{ll:134,nota:'tarde'});
+    else add(t,5,'NORTE-1','N1-000079','Interim',r1((t-10)*0.08));
+    if(t===55)add(t,5,'NORTE-1','N1-000079','Interim',r1((t-10)*0.08),{ll:57,nota:'copia'});
+  }
+  add(130,5,'NORTE-1','N1-000079','Stop',r1(120*0.08));
+  // Línea 8: el Stop se pierde (la casa se quedó sin luz hacia el minuto 85)
+  add(20,8,'NORTE-1','N1-000082','Start',0);
+  [35,50,65,80].forEach(t=>add(t,8,'NORTE-1','N1-000082','Interim',r1((t-20)*0.05)));
+  // Línea 12: un aviso perdido, Stop normal y una copia del Start que llega tarde
+  add(5,12,'NORTE-1','N1-000086','Start',0,{});
+  for(let t=20;t<=185;t+=IV){if(t!==95)add(t,12,'NORTE-1','N1-000086','Interim',r1((t-5)*0.06));}
+  add(200,12,'NORTE-1','N1-000086','Stop',r1(195*0.06));
+  add(5,12,'NORTE-1','N1-000086','Start',0,{ll:203,nota:'copia'});
+  const VIVA='NORTE-2|N2-000075';
+  const REAL={1:r1(6.0+(237-72)*0.1),5:r1(120*0.08),8:r1(65*0.05),12:r1(195*0.06)};
+
+  let orden=[], idx=0, S={}, vistos={}, cont={};
+  function hhmm(m){m=Math.round(m);const h=20+Math.floor(m/60),mi=m%60;return String(h%24).padStart(2,'0')+':'+String(mi).padStart(2,'0');}
+  function reiniciar(){
+    const porEvento=$('#c9a-orden').checked;
+    orden=R.map((r,i)=>Object.assign({i:i},r)).sort((a,b)=>porEvento?(a.t-b.t)||(a.ll-b.ll):(a.ll-b.ll));
+    idx=0;S={};vistos={};cont={rep:0,res:0,tarde:0};orden.forEach(r=>r.res='');
+    dibujar();
+  }
+  function silencio(ahora){
+    const n=+$('#c9a-sil').value; if(!n)return;
+    Object.values(S).forEach(s=>{if(s.est==='abierta'&&ahora-s.ult>n*IV+5){s.est='srv';s.fin=s.ult;s.causa='silencio';}});
+  }
+  function paso(){
+    if(idx>=orden.length)return false;
+    const r=orden[idx], k=r.bng+'|'+r.sid, ck=k+'|'+r.tipo+'|'+r.t, ahora=$('#c9a-orden').checked?r.t:r.ll;
+    silencio(ahora);
+    if($('#c9a-dup').checked&&vistos[ck]){r.res='repetido: descartado';cont.rep++;idx++;return true;}
+    vistos[ck]=1;
+    let s=S[k];
+    if(r.tipo==='Start'){
+      if($('#c9a-start').checked)Object.values(S).forEach(o=>{if(o.l===r.l&&o.k!==k&&o.est==='abierta'){o.est='srv';o.fin=o.ult;o.causa='Start nuevo';r.res='cierra '+o.sid;}});
+      if(s&&s.est!=='abierta'){r.res='¡reabre una sesión cerrada!';cont.res++;}
+      S[k]={k:k,l:r.l,bng:r.bng,sid:r.sid,ini:r.t,ult:r.t,tot:0,est:'abierta'};
+      if(!r.res)r.res=s?'reinicia la sesión':'crea la sesión';
+    }else if(r.tipo==='Interim'){
+      if(!s){S[k]={k:k,l:r.l,bng:r.bng,sid:r.sid,ini:r.t,ult:r.t,tot:r.tot,est:'abierta'};r.res='aviso sin inicio: crea';}
+      else{
+        if(s.est==='bng'){s.est='abierta';s.fin=null;r.res='¡resucita una sesión cerrada!';cont.res++;}
+        else if(s.est==='srv'){s.est='abierta';s.fin=null;r.res='reabre (era dudosa)';}
+        else r.res=r.t<s.ult?'llega fuera de orden':'actualiza';
+        if(r.t<s.ult)cont.tarde++;
+        s.ult=Math.max(s.ult,r.t);s.tot=r.tot;
+      }
+    }else{
+      if(!s){S[k]={k:k,l:r.l,bng:r.bng,sid:r.sid,ini:r.t,ult:r.t,tot:r.tot,est:'bng',fin:r.t};}
+      else{s.est='bng';s.fin=r.t;s.tot=r.tot;s.ult=Math.max(s.ult,r.t);}
+      r.res='cierra la sesión';
+    }
+    idx++;return true;
+  }
+  function dibujar(){
+    const fin=idx>=orden.length, ahora=fin?FIN:(idx?($('#c9a-orden').checked?orden[idx-1].t:orden[idx-1].ll):0);
+    if(fin)silencio(FIN);
+    const X=m=>70+m/FIN*540;
+    let h='<defs><pattern id="c9a-raya" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" style="fill:var(--card)"/><line x1="0" y1="0" x2="0" y2="6" style="stroke:var(--warm);stroke-width:2.5"/></pattern></defs>';
+    for(let m=0;m<=FIN;m+=60)h+='<line x1="'+X(m)+'" y1="22" x2="'+X(m)+'" y2="230" class="c9a-eje"/><text x="'+X(m)+'" y="16" text-anchor="'+(m===FIN?'end':'middle')+'" class="c9a-tx">'+hhmm(m)+'</text>';
+    const filas=[1,5,8,12];
+    filas.forEach((l,i)=>{
+      const y=34+i*50;
+      h+='<text x="4" y="'+(y+14)+'" class="c9a-tb">'+LIN[l]+'</text><text x="4" y="'+(y+30)+'" class="c9a-tx">'+NOM[l]+'</text>';
+      const ss=Object.values(S).filter(s=>s.l===l).sort((a,b)=>a.ini-b.ini);
+      ss.forEach((s,j)=>{
+        const yy=y+(j%2)*21, x1=X(s.ini), x2=X(s.est==='abierta'?Math.max(ahora,s.ult):s.fin);
+        let c='c9a-ab';
+        if(s.est==='bng')c='c9a-bng';else if(s.est==='srv')c='c9a-srv';else if(fin&&s.k!==VIVA)c='c9a-fan';
+        h+='<rect x="'+x1+'" y="'+yy+'" width="'+Math.max(3,x2-x1)+'" height="17" rx="3" class="'+c+'"/>';
+        h+='<text x="'+(x1+4)+'" y="'+(yy+13)+'" class="c9a-tx" style="font-size:11px;fill:var(--ink)">'+s.bng+' · '+s.sid+'</text>';
+      });
+    });
+    if(!fin&&idx)h+='<line x1="'+X(ahora)+'" y1="22" x2="'+X(ahora)+'" y2="230" class="c9a-ahora"/>';
+    $('#c9a-svg').innerHTML=h;
+    // tabla de registros
+    let tb='';
+    orden.forEach((r,i)=>{
+      const cls=i<idx?'c9a-hecho':(i===idx?'c9a-act':'');
+      const res=i<idx?r.res:'';
+      const mal=/¡|repetido|aviso sin|fuera|reinicia/.test(res);
+      tb+='<tr class="'+cls+'"><td>'+hhmm(r.ll)+'</td><td>'+hhmm(r.t)+'</td><td>'+r.bng+'</td><td>'+r.sid+'</td><td>'+LIN[r.l]+'</td><td>'+r.tipo+'</td><td>'+(r.tipo==='Start'?'—':g1(r.tot))+'</td><td><span class="'+(mal?'c9a-tag':'c9a-ok')+'">'+res+'</span></td></tr>';
+    });
+    $('#c9a-tb').innerHTML=tb;
+    const act=document.querySelector('[id="09-lab-1"] tr.c9a-act');
+    if(act&&act.parentNode){const box=act.closest('.c9a-lista');box.scrollTop=Math.max(0,act.offsetTop-box.clientHeight/2);}
+    // lectura
+    const vivas=Object.values(S).filter(s=>s.est==='abierta');
+    const elena=vivas.filter(s=>s.l===1).sort((a,b)=>a.ini-b.ini);
+    const fant=fin?vivas.filter(s=>s.k!==VIVA):[];
+    const srv=Object.values(S).filter(s=>s.est==='srv');
+    let o='<span class="big">'+idx+' de '+orden.length+' registros procesados'+(fin?' · medianoche':' · son las '+hhmm(ahora))+'</span>';
+    o+='<span>Sesiones vivas en la tabla: '+vivas.length+(fin?' (la verdad: 1)':'')+'. Cerradas por el servidor: '+srv.length+(srv.length?' ('+srv.map(s=>s.sid+', '+s.causa).join('; ')+')':'')+'.</span>';
+    if(fin)o+='<span class="'+(fant.length?'warn':'ok')+'">'+(fant.length?fant.length+(fant.length>1?' sesiones fantasma: ':' sesión fantasma: ')+fant.map(s=>s.sid+' ('+LIN[s.l]+')').join(', ')+'.':'Ninguna sesión fantasma: la tabla coincide con el BNG.')+'</span>';
+    if(cont.rep||cont.res||cont.tarde)o+='<span>Repetidos descartados: '+cont.rep+'. Registros fuera de orden: '+cont.tarde+'. Sesiones reabiertas por error: '+cont.res+'.</span>';
+    if(elena.length){const d=elena[0];o+='<span class="'+(d.k===VIVA?'ok':'warn')+'">Un CoA para Elena iría a BNG-'+d.bng+', sesión '+d.sid+(d.k===VIVA?': la correcta.':': una sesión que ya no existe, y volvería con un NAK.')+'</span>';}
+    if(fin){
+      const cons=l=>Object.values(S).filter(s=>s.l===l).reduce((a,s)=>a+s.tot,0);
+      o+='<span>Consumo calculado frente al real: '+[1,5,8,12].map(l=>NOM[l]+' '+g1(cons(l))+' / '+g1(REAL[l])+' GB').join(' · ')+'.</span>';
+    }
+    $('#c9a-out').innerHTML=o;
+  }
+  $('#c9a-uno').addEventListener('click',()=>{paso();dibujar();});
+  $('#c9a-todo').addEventListener('click',()=>{while(paso());dibujar();});
+  $('#c9a-rei').addEventListener('click',reiniciar);
+  ['#c9a-orden','#c9a-dup','#c9a-start','#c9a-sil'].forEach(s=>$(s).addEventListener('change',()=>{const n=idx;reiniciar();for(let i=0;i<n;i++)paso();dibujar();}));
+  reiniciar();
+})();
+</script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const W=4294967296, IS=[60,300,600,900,1800,3600], IL=['60 s','5 min','10 min','15 min','30 min','1 h'];
+  const f=(x,d)=>x.toLocaleString('es',{minimumFractionDigits:d||0,maximumFractionDigits:d||0});
+  function calc(){
+    const v=+$('#c9b-v').value, I=IS[+$('#c9b-i').value], T=+$('#c9b-d').value*3600;
+    $('#c9b-vv').textContent=f(v)+' Mbps';$('#c9b-iv').textContent=IL[+$('#c9b-i').value];$('#c9b-dv').textContent=$('#c9b-d').value+' h';
+    const rate=v*1e6/8, vuelta=W/rate;
+    // momentos de aviso y Stop
+    const ts=[];for(let t=I;t<T;t+=I)ts.push(t);ts.push(T);
+    let prev=0, modSum=0; const pts=[[0,0,0,0]];
+    ts.forEach(t=>{const real=rate*t, oc=real%W, d=((oc-(prev%W))%W+W)%W; modSum+=d; prev=real; pts.push([t,real,modSum,oc]);});
+    const real=rate*T, octs=real%W, gw=Math.floor(real/W);
+    // gráfico 1
+    const maxY=real*1.05||1, X=t=>50+t/T*535, Y=b=>190-b/maxY*165;
+    let h='<line x1="50" y1="190" x2="585" y2="190" class="c9b-eje"/><line x1="50" y1="20" x2="50" y2="190" class="c9b-eje"/>';
+    for(let k=0;k<=4;k++){const b=maxY/4.2*k;h+='<text x="44" y="'+(Y(b)+4)+'" text-anchor="end" class="c9b-tx">'+f(b/1e9,b/1e9<10?1:0)+'</text>';}
+    h+='<text x="8" y="14" class="c9b-tx">GB acumulados</text><text x="585" y="208" text-anchor="end" class="c9b-tx">'+(T/3600)+' h</text><text x="50" y="208" class="c9b-tx">inicio</text>';
+    const line=(sel,cls)=>'<path class="'+cls+'" d="'+pts.map((p,i)=>(i?'L':'M')+X(p[0]).toFixed(1)+' '+Y(sel(p)).toFixed(1)).join(' ')+'"/>';
+    h+=line(p=>p[1],'c9b-real')+line(p=>p[2],'c9b-mod')+line(p=>p[3],'c9b-oct');
+    $('#c9b-g1').innerHTML=h;
+    // gráfico 2: acercamiento a dos intervalos
+    const Z=Math.min(2*I,T), X2=t=>50+t/Z*535, Y2=b=>130-b/W*105;
+    let g='<line x1="50" y1="130" x2="585" y2="130" class="c9b-eje"/><line x1="50" y1="25" x2="585" y2="25" class="c9b-eje" style="stroke-dasharray:3 4"/><text x="44" y="29" text-anchor="end" class="c9b-tx">4,29 GB</text><text x="44" y="134" text-anchor="end" class="c9b-tx">0</text>';
+    const nVueltas=Z/vuelta;
+    if(nVueltas<=300){
+      let d='M'+X2(0)+' '+Y2(0);
+      for(let k=1;k*vuelta<Z;k++){const tk=X2(k*vuelta).toFixed(1);d+=' L'+tk+' '+Y2(W).toFixed(1)+' L'+tk+' '+Y2(0).toFixed(1);}
+      d+=' L'+X2(Z).toFixed(1)+' '+Y2((rate*Z)%W).toFixed(1);
+      g+='<path class="c9b-saw" d="'+d+'"/>';
+    }else g+='<rect x="50" y="25" width="535" height="105" style="fill:var(--warm-soft)"/><text x="317" y="82" text-anchor="middle" class="c9b-tx">'+f(nVueltas)+' vueltas: demasiadas para dibujarlas</text>';
+    pts.filter(p=>p[0]>0&&p[0]<=Z).forEach(p=>{g+='<line x1="'+X2(p[0])+'" y1="20" x2="'+X2(p[0])+'" y2="130" class="c9b-avl"/><circle cx="'+X2(p[0])+'" cy="'+Y2(p[3])+'" r="5" class="c9b-av"/>';});
+    g+='<text x="50" y="148" class="c9b-tx">inicio</text><text x="585" y="148" text-anchor="end" class="c9b-tx">'+(Z>=3600?f(Z/3600,1)+' h':f(Z/60)+' min')+'</text>';
+    $('#c9b-g2').innerHTML=g;
+    const perdMod=real-modSum, pctMod=real?perdMod/real*100:0, pctOct=real?(real-octs)/real*100:0;
+    const vueltasPorAviso=I/vuelta;
+    let o='<span class="big">Real: '+f(real/1e9,1)+' GB · '+f(gw)+' vueltas del contador</span>';
+    o+='<span>El contador de 32 bits da una vuelta cada '+(vuelta<120?f(vuelta,1)+' s':f(vuelta/60,1)+' min')+'; entre dos avisos da '+f(vueltasPorAviso,1)+' vueltas.</span>';
+    o+='<span class="'+(pctOct>1?'warn':'ok')+'">Solo los octets del Stop: '+f(octs/1e9,2)+' GB'+(pctOct>1?', se pierde el '+f(pctOct)+' %.':', bien solo porque nunca dio la vuelta.')+'</span>';
+    o+='<span class="'+(pctMod>1?'warn':'ok')+'">Restar avisos con módulo: '+f(modSum/1e9,1)+' GB'+(pctMod>1?', se pierde el '+f(pctMod)+' %: entre avisos hay más de una vuelta y el módulo no puede saber cuántas.':', funciona porque entre dos avisos hay menos de una vuelta.')+'</span>';
+    o+='<span class="ok">Con los gigawords: '+f(real/1e9,1)+' GB, siempre.</span>';
+    $('#c9b-out').innerHTML=o;
+  }
+  ['#c9b-v','#c9b-i','#c9b-d'].forEach(s=>$(s).addEventListener('input',calc));
+  document.querySelectorAll('[id="09-lab-2"] [data-v]').forEach(b=>b.addEventListener('click',()=>{$('#c9b-v').value=b.dataset.v;calc();}));
+  calc();
+})();
+</script>
+</body>
+</html>

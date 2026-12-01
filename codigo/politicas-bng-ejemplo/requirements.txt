@@ -1,0 +1,10 @@
+# Python 3.11 o más nuevo.  pip install -r requirements.txt
+pyrad>=2.6          # paquetes RADIUS: Access, Accounting, CoA y Disconnect
+fastapi>=0.110      # la API del servicio de órdenes y el control del BNG simulado
+uvicorn>=0.29       # el servidor web de esas API
+httpx>=0.27         # clientes HTTP (control del BNG, reconciliación, pruebas)
+jinja2>=3.1         # plantillas de configuración por marca
+pyyaml>=6           # datos de los BNG, inventario y secretos de ejemplo
+ncclient>=0.6.15    # cliente NETCONF (aplicar la configuración)
+asyncssh>=2.14      # el servidor NETCONF (sobre SSH) del BNG simulado
+pytest>=8           # las pruebas

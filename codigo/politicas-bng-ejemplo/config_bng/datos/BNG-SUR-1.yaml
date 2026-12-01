@@ -1,0 +1,28 @@
+# BNG-SUR-1: la central Sur (Los Pinos). Marca Y: otra plantilla, los mismos datos.
+nombre: BNG-SUR-1
+marca: Y
+
+redundancia:
+  rol: principal
+
+interfaz:
+  - nombre: lag-1
+    descripcion: hacia AGR-SUR-1 (clientes)
+    s-vlan: [3020]
+
+pool:
+  - nombre: PINOS-CGN
+    tipo: cgnat
+    prefijo: 100.66.8.0/22
+    descripcion: Los Pinos
+  - nombre: SUR1-WAN6
+    tipo: ipv6
+    prefijo: 2001:db8:14ff::/48
+    descripcion: enlace BNG-ONT en IPv6
+
+cgnat:
+  pool-publico: 203.0.113.128/26
+
+radius:
+  coa:
+    puerto: 3801

@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Probar sin clientes · Automatizar el BNG: RADIUS, políticas y configuración como código · Automatizar el BNG: RADIUS, políticas y configuración como código</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Cómo se construye el software que gestiona los BNG de un operador: el servidor RADIUS y su base de suscriptores, los atributos de cada fabricante, el servicio que convierte las órdenes del negocio en RADIUS y CoA, la contabilidad, la configuración del BNG como código con plantillas, NETCONF y gNMI, y la escala, la seguridad, las pruebas y la operación de todo eso.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="probar-sin-clientes">
+<header class="topbar"><a class="brand" href="index.html"><b>Automatizar</b> el BNG</a><span class="eyebrow">Curso visual e interactivo · Telco</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 15 DE 16</span><h1>Probar sin clientes reales: radclient, simuladores y carga</h1><p class="lede">Un error en el servidor RADIUS no rompe una pantalla: deja sin Internet a un barrio. Por eso cada pieza se ensaya antes con clientes y BNG de mentira: pedidos a mano con radclient, pruebas automáticas con pytest, un BNG simulado que abre sesiones y contesta CoA, pruebas por marca y una prueba de carga que busca el punto en que el servidor se quiebra.</p></header>
+<section><div class="prose"><p>Es jueves a las cuatro de la tarde y Ramiro tiene un cambio listo: el servicio de órdenes ahora manda el cambio de plan a los BNG de la marca Y con el atributo de su diccionario, y no con el de la marca X. Es un cambio de veinte líneas. Antes, cuando el sistema era más chico, un cambio así se probaba a las dos de la mañana con un cliente amigo: se le cambiaba el plan, se le preguntaba por teléfono si navegaba y se cruzaban los dedos. Fibra Ejemplo ya no trabaja así.</p><p>El cambio de Ramiro no toca ningún BNG de verdad hasta pasar por cinco ensayos, todos en su computadora o en la tubería de integración continua: un pedido a mano con una herramienta de línea de comandos, unas cincuenta pruebas automáticas, una prueba de punta a punta contra un BNG simulado, la batería de pruebas de cada marca y, una vez por semana, una prueba de carga. Si algo se rompe, se rompe ahí, con clientes inventados. Este capítulo recorre esos ensayos, uno por uno.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en cómo se entrena a un piloto de avión. No aprende a aterrizar con tormenta en un vuelo con pasajeros: lo practica en un simulador, que reproduce el avión, el viento y las fallas, y donde estrellarse no le cuesta nada a nadie. Antes del simulador revisa cada instrumento por separado en tierra. Y antes de volar un modelo nuevo, lo certifica contra la lista de lo que ese avión debe hacer. El primer vuelo con pasajeros no es una prueba: es lo que pasa después de todas las pruebas.</p></div><div class="prose"><p>Los ensayos del sistema de políticas de Fibra Ejemplo forman una <b>pirámide de pruebas</b> (<i>test pyramid</i>): abajo, muchas pruebas chicas, rápidas y baratas; arriba, pocas pruebas grandes, lentas y caras. El curso «Gestores de OLT» usa la misma idea para su gestor en <a href="https://aaramirez.github.io/gestores-de-olt/16-escala-y-operacion.html" target="_blank" rel="noopener">Escala y operación</a>; aquí la pirámide tiene los pisos propios de RADIUS.</p></div><figure class="fig fig-esquema" id="15-diagrama-1"><div class="lienzo"><svg viewBox="0 0 960 470" style="min-width:740px" role="img" aria-label="Pirámide de pruebas del sistema de políticas, de abajo hacia arriba: pruebas de unidad de planes.py y estados.py, cientos y en segundos; pruebas del servidor con un cliente RADIUS simulado, decenas y en segundos; pruebas de punta a punta con el servicio de órdenes y el BNG simulado, unas pocas y en un minuto; pruebas de contrato por marca, decenas y en un minuto; y arriba la prueba de carga, una vez por semana. Hacia arriba crecen el realismo y el costo; hacia abajo, la velocidad y la cantidad. Arriba de todo, fuera de la pirámide, la red de verdad">
+  <defs><marker id="a151-gris" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" class="fl-muted"/></marker></defs>
+  <path d="M255.0 70 H405.0 L452.5 132 H207.5 Z" class="c-fis"/>
+  <text x="330" y="96" text-anchor="middle" class="t t-b">Prueba de carga</text>
+  <text x="330" y="114" text-anchor="middle" class="t t-s t-mono">cargar.py</text>
+  <line x1="464.5" y1="103.0" x2="660" y2="103.0" class="vida"/>
+  <text x="670" y="107.0" class="t t-s">1 por semana · minutos</text>
+  <path d="M207.5 136 H452.5 L500.0 198 H160.0 Z" class="c-red"/>
+  <text x="330" y="162" text-anchor="middle" class="t t-b">Contrato por marca</text>
+  <text x="330" y="180" text-anchor="middle" class="t t-s t-mono">marcas X, Y y Z · BNG de laboratorio</text>
+  <line x1="512.0" y1="169.0" x2="660" y2="169.0" class="vida"/>
+  <text x="670" y="173.0" class="t t-s">decenas · un minuto</text>
+  <path d="M160.0 202 H500.0 L547.5 264 H112.5 Z" class="c-tra"/>
+  <text x="330" y="228" text-anchor="middle" class="t t-b">Punta a punta</text>
+  <text x="330" y="246" text-anchor="middle" class="t t-s t-mono">servicio de órdenes + bng_simulado</text>
+  <line x1="559.5" y1="235.0" x2="660" y2="235.0" class="vida"/>
+  <text x="670" y="239.0" class="t t-s">unas pocas · un minuto</text>
+  <path d="M112.5 268 H547.5 L595.0 330 H65.0 Z" class="c-apl"/>
+  <text x="330" y="294" text-anchor="middle" class="t t-b">Servidor con cliente simulado</text>
+  <text x="330" y="312" text-anchor="middle" class="t t-s t-mono">radius_servidor + cliente pyrad</text>
+  <line x1="607.0" y1="301.0" x2="660" y2="301.0" class="vida"/>
+  <text x="670" y="305.0" class="t t-s">decenas · segundos</text>
+  <path d="M65.0 334 H595.0 L642.5 396 H17.5 Z" class="c-enl"/>
+  <text x="330" y="360" text-anchor="middle" class="t t-b">Unidad</text>
+  <text x="330" y="378" text-anchor="middle" class="t t-s t-mono">planes.py · estados.py</text>
+  <line x1="654.5" y1="367.0" x2="660" y2="367.0" class="vida"/>
+  <text x="670" y="371.0" class="t t-s">cientos · segundos</text>
+  <rect x="210" y="14" width="240" height="40" rx="10" class="caja" style="stroke-dasharray:5 4"/><text x="330" y="39" text-anchor="middle" class="t t-b t-m">La red de verdad: al final</text>
+  <line x1="880" y1="390" x2="880" y2="80" class="ln" style="stroke-width:2" marker-end="url(#a151-gris)"/><text x="870" y="96" text-anchor="end" class="t t-s t-m">más realismo</text><text x="870" y="112" text-anchor="end" class="t t-s t-m">y más costo</text>
+  <line x1="920" y1="80" x2="920" y2="390" class="ln" style="stroke-width:2" marker-end="url(#a151-gris)"/><text x="910" y="372" text-anchor="end" class="t t-s t-m">más rápidas</text><text x="910" y="388" text-anchor="end" class="t t-s t-m">y más pruebas</text>
+  <text x="670" y="52" class="t t-xs t-b t-m">CUÁNTAS · CUÁNTO TARDAN</text>
+  <text x="480" y="440" text-anchor="middle" class="t t-s t-m">Cada error que llega de producción se convierte primero en una prueba, en el piso más bajo que lo detecte.</text>
+</svg></div><figcaption><b>La pirámide de pruebas del sistema de políticas.</b> Cinco pisos, de abajo hacia arriba, cada uno con lo que prueba, cuántas pruebas hay y cuánto tarda en correr. Abajo, las pruebas de unidad de <code>planes.py</code> y <code>estados.py</code> (cientos, en segundos). Encima, las pruebas del servidor con un cliente RADIUS simulado (decenas, en segundos). Luego, las de punta a punta con el BNG simulado y el servicio de órdenes (unas pocas, en un minuto). Después, las de contrato, una batería por cada marca de BNG. Arriba, la prueba de carga, que corre una vez por semana o antes de cada cambio grande. A la derecha, una flecha: hacia arriba crecen el realismo y el costo; hacia abajo, la velocidad y la cantidad. Fuera de la pirámide, arriba, la red de verdad: el último lugar donde se prueba.</figcaption></figure></section>
+<section><h2>Pedidos a mano con radclient y radtest</h2><div class="prose"><p>El primer ensayo es el más simple: mandarle al servidor un pedido escrito a mano y mirar qué contesta. Para eso, FreeRADIUS trae dos herramientas de línea de comandos que se usan con cualquier servidor RADIUS, no solo con el suyo.</p><p><b><code>radclient</code></b> (cliente RADIUS) lee los atributos de un archivo o de la entrada estándar, arma el paquete, lo firma con el secreto y lo manda. Sabe mandar los cinco tipos de pedido que importan aquí: <code>auth</code> (un Access-Request), <code>acct</code> (un registro de contabilidad), <code>status</code> (el Status-Server del capítulo <a href="13-cuando-vuelve-la-luz.html">Cuando vuelve la luz</a>), <code>coa</code> y <code>disconnect</code> (el CoA y la desconexión, apuntando a un BNG o a un simulador). Con sus opciones se puede repetir cada pedido varias veces, mandar varios en paralelo o fijar cuántos por segundo, y desde las versiones posteriores a Blast-RADIUS tiene la opción <code>-b</code>, que exige <code>Message-Authenticator</code> como primer atributo de cada respuesta. Así se puede comprobar, de paso, que el servidor firma como pide el capítulo <a href="14-seguridad.html">Seguridad</a>.</p><p><b><code>radtest</code></b> es un atajo de <code>radclient</code> para el caso más común: un usuario y una clave. Se le pasan el usuario, la clave, el servidor, un número de puerto y el secreto, y arma por su cuenta el Access-Request. Sirve para un pedido PPPoE; para uno IPoE, donde no hay usuario sino la línea del cliente, hace falta <code>radclient</code> con los atributos de la línea.</p><p>Así se vería, con <code>radclient</code>, el pedido de sesión IPoE de Elena que manda <code>BNG-NORTE-1</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">NAS-Identifier = "BNG-NORTE-1"</span>
+<span class="ln">User-Name = "OLT-NORTE-1 xpon 0/5/3:1"</span>
+<span class="ln">NAS-Port-Id = "OLT-NORTE-1 xpon 0/5/3:1"</span>
+<span class="ln">Message-Authenticator = 0x00</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El archivo dice quién pregunta, quién dice ser el cliente y por dónde entró, como en el capítulo <a href="03-radius-en-bytes.html">Un servidor RADIUS para el BNG</a>. La línea <code>Message-Authenticator = 0x00</code> le pide a <code>radclient</code> que calcule la firma. Se manda con una línea como <code>radclient -x -f pedido.txt 127.0.0.1 auth secreto-norte-1</code>, donde <code>-x</code> muestra los paquetes completos.</p><p>El problema práctico es que FreeRADIUS, y con él sus herramientas, se instala fácil en Linux y en macOS, pero no en Windows. Por eso el código de ejemplo del curso trae su propio <code>radclient</code> escrito en Python, <code>herramientas/radclient.py</code>, que funciona igual en los tres sistemas y conoce los diccionarios del proyecto.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Pregúntale al servidor por tres casas</h3></div><p>Vas a mandarle al servidor RADIUS del código de ejemplo tres pedidos de sesión con el <code>radclient</code> del proyecto: Elena, Carmen y una línea que no existe. Todo corre en <code>127.0.0.1</code>. Necesitas el proyecto <code>politicas-bng-ejemplo</code> instalado con su entorno virtual y el servidor corriendo en otra terminal.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>python -m radius_servidor --auth 1812 --acct 1813</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient auth --linea "OLT-NORTE-1 xpon 0/5/3:1" --secreto secreto-norte-1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient auth --linea "OLT-NORTE-1 xpon 0/5/3:5" --secreto secreto-norte-1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient auth --linea "OLT-NORTE-1 xpon 0/5/9:1" --secreto secreto-norte-1</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>python -m radius_servidor --auth 1812 --acct 1813</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient auth --linea "OLT-NORTE-1 xpon 0/5/3:1" --secreto secreto-norte-1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient auth --linea "OLT-NORTE-1 xpon 0/5/3:5" --secreto secreto-norte-1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient auth --linea "OLT-NORTE-1 xpon 0/5/9:1" --secreto secreto-norte-1</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Deja el servidor corriendo en la primera terminal y manda los tres pedidos desde la segunda.</span></li><li><span>Para Elena (<code>0/5/3:1</code>) y Carmen (<code>0/5/3:5</code>), anota el código de la respuesta y los atributos: el pool o la IP, el perfil del plan y el intervalo de contabilidad.</span></li><li><span>Para la línea <code>0/5/9:1</code>, mira qué contesta. La tarjeta 5 de la <code>OLT-NORTE-1</code> tiene los puertos 0 a 7: el 9 no existe.</span></li><li><span>Si tienes FreeRADIUS instalado en Linux o macOS, repite el pedido de Elena con el <code>radclient</code> original, con el archivo de esta sección, y compara.</span></li></ol><p><b>Qué observar:</b> Elena y Carmen reciben un Access-Accept con los atributos de su plan (<code>PLAN-500</code> para Carmen, que tiene Hogar 500 + Voz), traducidos a la marca de <code>BNG-NORTE-1</code>. La línea inexistente recibe un Access-Reject, porque el servidor la reconoce como un pedido bien firmado de un cliente desconocido. Compara con la práctica del capítulo <a href="14-seguridad.html">Seguridad</a>, donde un secreto equivocado no recibía ninguna respuesta: un rechazo y un silencio dicen cosas distintas.</p></div></section>
+<section><h2>Pruebas automáticas en Python con pytest</h2><div class="prose"><p>Un pedido a mano prueba un caso. Para probar todos cada vez que alguien cambia una línea, hacen falta <b>pruebas automáticas</b> (<i>automated tests</i>): programas que preparan una situación, ejecutan el código y comprueban el resultado. En Python, la herramienta más usada es <b>pytest</b>, que encuentra las funciones cuyo nombre empieza con <code>test_</code> y las ejecuta; cada <code>assert</code> es una comprobación.</p><p>Las pruebas del piso de abajo no necesitan red. La capa de traducción, <code>planes.py</code>, es una función que recibe un plan abstracto y una marca y devuelve atributos; la máquina de estados, <code>estados.py</code>, recibe un estado y un evento y devuelve el estado nuevo. Se prueban llamándolas:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">from radius_servidor.planes import PlanAbstracto, traducir</span>
+<span class="ln">from radius_servidor.estados import siguiente</span>
+<span class="ln"></span>
+<span class="ln">def test_plan_500_en_marca_y_no_usa_atributos_de_la_marca_x():</span>
+<span class="ln">    plan = PlanAbstracto("PLAN-500", 500_000, 250_000)</span>
+<span class="ln">    nombres = [nombre for nombre, valor in traducir(plan, "Y")]</span>
+<span class="ln">    assert not any(n.startswith("X-") for n in nombres)</span>
+<span class="ln"></span>
+<span class="ln">def test_pagar_saca_al_cliente_de_la_suspension():</span>
+<span class="ln">    assert siguiente("suspendido", "pago") == "activo"</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Las funciones son las del proyecto (<code>traducir</code> en <code>planes.py</code> y <code>siguiente</code> en <code>estados.py</code>), y la idea también: una prueba por cada regla que el negocio considera importante, escrita con el nombre de la regla. El día que alguien rompa la regla, pytest dice cuál.</p><p>El piso siguiente sí habla RADIUS. La prueba levanta el servidor en un puerto libre de <code>127.0.0.1</code>, con una base de suscriptores de prueba, y le habla con un <b>cliente RADIUS simulado</b> escrito con la misma biblioteca que usa el servidor, <code>pyrad</code>. Comprueba lo que comprobó la práctica anterior, pero sin una persona mirando la pantalla: que la línea de Elena reciba un Access-Accept, que una línea suspendida reciba la política <code>SUSPENDIDO</code>, que un pedido repetido con el mismo identificador reciba la misma respuesta y que uno sin firma se descarte. Para preparar la situación, pytest tiene <b>fixtures</b> (accesorios de prueba): funciones que arman lo que la prueba necesita, como el servidor corriendo o la base cargada, y lo desarman al terminar.</p></div></section>
+<section><h2>Un BNG simulado: abre sesiones, manda contabilidad y responde CoA</h2><div class="prose"><p>Para probar el servicio de órdenes hace falta alguien que reciba los CoA, y para probar la contabilidad, alguien que la mande. En producción, ese alguien es el BNG. En las pruebas es <code>bng_simulado</code>, un programa del código de ejemplo que se comporta como un BNG desde el punto de vista del software, sin mover un solo paquete de clientes:</p><ul><li><b>Abre sesiones</b> de las casas de Las Acacias, PPPoE o IPoE, y por cada una manda un Access-Request al servidor RADIUS, como lo haría <code>BNG-NORTE-1</code>.</li><li><b>Manda la contabilidad</b>: el registro de inicio al abrir, avisos intermedios cada tanto (más seguido que los 900 segundos reales, para que las pruebas no tarden) y el de fin al cerrar.</li><li><b>Escucha CoA y Disconnect en el puerto 3799</b>, busca la sesión, le cambia la política o la cierra, y contesta ACK o NAK con su <code>Error-Cause</code>, como en el capítulo <a href="07-coa-desde-el-codigo.html">CoA y Disconnect desde el código</a>.</li><li><b>Habla NETCONF</b> para la parte de configuración, con candidato y commit confirmado, como en el capítulo <a href="11-hablarle-al-bng.html">Hablarle al BNG</a>.</li></ul><p>Y tiene algo que un BNG real no tiene: <b>se puede descomponer a propósito.</b> Se le puede pedir que tarde en contestar, que pierda un porcentaje de paquetes, que conteste NAK a ciertos CoA o que se reinicie en medio de una prueba. Así se prueba lo que en la red de verdad pasa una vez al mes y no se puede provocar.</p></div><figure class="fig fig-flujo" id="15-diagrama-2"><div class="lienzo"><svg viewBox="0 0 1010 548" style="min-width:790px" role="img" aria-label="Flujo de una prueba de punta a punta del corte de Elena: el BNG simulado abre la sesión de Elena con PLAN-200 a través del servidor RADIUS; la prueba manda POST /ordenes cortar con clave de idempotencia; el servicio de órdenes cambia el estado en la base y manda el CoA con SUSPENDIDO al BNG simulado, que contesta CoA-ACK; la prueba comprueba la sesión en el BNG simulado y el estado en la base">
+  <defs>
+    <marker id="a152-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+    <marker id="a152-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-tra)"/></marker>
+    <marker id="a152-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-red)"/></marker>
+    <marker id="a152-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-enl)"/></marker>
+    <marker id="a152-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-fis)"/></marker>
+    <marker id="a152-gris" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" class="fl-muted"/></marker>
+  </defs>
+  <rect x="25.0" y="14" width="130" height="52" rx="10" class="c-tra"/>
+  <text x="90" y="36" text-anchor="middle" class="t t-b">Prueba</text>
+  <text x="90" y="54" text-anchor="middle" class="t t-s t-m">pytest</text>
+  <line x1="90" y1="66" x2="90" y2="508" class="vida"/>
+  <rect x="175.0" y="14" width="170" height="52" rx="10" class="c-apl"/>
+  <text x="260" y="36" text-anchor="middle" class="t t-b">Servicio de órdenes</text>
+  <line x1="260" y1="66" x2="260" y2="508" class="vida"/>
+  <rect x="360.0" y="14" width="140" height="52" rx="10" class="caja"/>
+  <text x="430" y="36" text-anchor="middle" class="t t-b">Base</text>
+  <text x="430" y="54" text-anchor="middle" class="t t-s t-m">de suscriptores</text>
+  <line x1="430" y1="66" x2="430" y2="508" class="vida"/>
+  <rect x="515.0" y="14" width="150" height="52" rx="10" class="caja"/>
+  <text x="590" y="36" text-anchor="middle" class="t t-b">radius_servidor</text>
+  <line x1="590" y1="66" x2="590" y2="508" class="vida"/>
+  <rect x="685.0" y="14" width="150" height="52" rx="10" class="caja"/>
+  <text x="760" y="36" text-anchor="middle" class="t t-b">bng_simulado</text>
+  <text x="760" y="54" text-anchor="middle" class="t t-s t-m">BNG-NORTE-1</text>
+  <line x1="760" y1="66" x2="760" y2="508" class="vida"/>
+  <line x1="760" y1="108" x2="592" y2="111" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a152-apl)"/>
+  <text x="675" y="101" text-anchor="middle" class="t t-s">① Access-Request · Elena</text>
+  <line x1="590" y1="132" x2="758" y2="135" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a152-apl)"/>
+  <text x="675" y="125" text-anchor="middle" class="t t-s">① Access-Accept · PLAN-200</text>
+  <line x1="90" y1="196" x2="258" y2="199" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a152-apl)"/>
+  <text x="175.0" y="189" text-anchor="middle" class="t t-s">② POST /ordenes cortar</text>
+  <line x1="260" y1="240" x2="428" y2="243" class="ln " style="stroke-width:2.2" marker-end="url(#a152-gris)"/>
+  <text x="345.0" y="233" text-anchor="middle" class="t t-s">③ estado: suspendido</text>
+  <line x1="260" y1="296" x2="758" y2="299" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a152-apl)"/>
+  <text x="510" y="289" text-anchor="middle" class="t t-s">④ CoA-Request · SUSPENDIDO</text>
+  <line x1="760" y1="334" x2="262" y2="337" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a152-apl)"/>
+  <text x="510" y="327" text-anchor="middle" class="t t-s">⑤ CoA-ACK</text>
+  <line x1="260" y1="372" x2="92" y2="375" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a152-apl)"/>
+  <text x="175.0" y="365" text-anchor="middle" class="t t-s">202 · orden aceptada</text>
+  <line x1="90" y1="430" x2="758" y2="433" class="ln s-tra ln-d" style="stroke-width:2.2" marker-end="url(#a152-tra)"/>
+  <text x="300" y="423" text-anchor="start" class="t t-s">⑥ ¿política de la sesión de Elena?</text>
+  <line x1="760" y1="456" x2="92" y2="459" class="ln s-tra ln-d" style="stroke-width:2.2" marker-end="url(#a152-tra)"/>
+  <text x="600" y="449" text-anchor="start" class="t t-s">SUSPENDIDO</text>
+  <line x1="90" y1="490" x2="428" y2="493" class="ln s-tra ln-d" style="stroke-width:2.2" marker-end="url(#a152-tra)"/>
+  <text x="130" y="483" text-anchor="start" class="t t-s">⑥ ¿estado en la base? suspendido</text>
+  <g class="t t-xs t-b">
+    <path d="M860 96v50" class="ln s-apl" style="stroke-width:3"/>
+    <text x="872" y="117.0" class="k-apl">PREPARAR</text>
+    <text x="872" y="131.0" class="t-m">la sesión existe</text>
+    <path d="M860 180v206" class="ln s-apl" style="stroke-width:3"/>
+    <text x="872" y="279.0" class="k-apl">ACTUAR</text>
+    <text x="872" y="293.0" class="t-m">la orden, como</text>
+    <text x="872" y="306.0" class="t-m">la mandaría el BSS</text>
+    <path d="M860 414v90" class="ln s-tra" style="stroke-width:3"/>
+    <text x="872" y="455.0" class="k-tra">COMPROBAR</text>
+    <text x="872" y="469.0" class="t-m">el efecto en el BNG,</text>
+    <text x="872" y="482.0" class="t-m">no solo el 200</text>
+  </g>
+  <text x="425.0" y="536" text-anchor="middle" class="t t-s t-m">Todo en 127.0.0.1, con la población de prueba de Las Acacias. Menos de un segundo.</text>
+</svg></div><figcaption><b>Una prueba de punta a punta: el corte de Elena.</b> Cinco participantes: la prueba (pytest), el servicio de órdenes, la base de suscriptores, el servidor RADIUS y el BNG simulado; el tiempo corre hacia abajo. Preparación: ① el BNG simulado abre la sesión de Elena Paredes (casa 14 de Los Sauces) con <code>PLAN-200</code>, pasando por el servidor RADIUS. Acción: ② la prueba manda <code>POST /ordenes</code> con «cortar» y una clave de idempotencia; ③ el servicio cambia el estado en la base y ④ manda el CoA con <code>SUSPENDIDO</code> al BNG simulado, que ⑤ contesta CoA-ACK. Comprobación: ⑥ la prueba le pregunta al BNG simulado por la sesión de Elena y comprueba que tiene <code>SUSPENDIDO</code>, y a la base, que su estado es suspendido. A la derecha, el tiempo de cada fase: menos de un segundo en total.</figcaption></figure><div class="prose"><p>La prueba de la figura no mira solo que el servicio de órdenes conteste «202, orden aceptada»: mira el efecto en el BNG. Esa es la diferencia entre probar un programa y probar un sistema.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Corre la batería de pruebas del proyecto</h3></div><p>Vas a correr con pytest las pruebas del código de ejemplo: las de unidad, las del servidor con el cliente simulado, las de punta a punta con el BNG simulado y las de contrato de cada marca. Las propias pruebas levantan lo que necesitan en <code>127.0.0.1</code> y lo apagan al terminar. Necesitas el proyecto instalado con su entorno virtual activado; no hace falta dejar nada corriendo.</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m pytest tests -q</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest tests/test_contrato_marcas.py -v</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m pytest tests -q --durations=5</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Corre la batería completa y anota cuántas pruebas pasan y cuánto tarda.</span></li><li><span>Corre solo las de contrato con el detalle de cada una (<code>-v</code>): cada prueba aparece una vez por marca y por plan, con la marca entre corchetes.</span></li><li><span>Con <code>--durations=5</code>, mira cuáles son las cinco pruebas más lentas y en qué piso de la pirámide están.</span></li><li><span>Abre <code>radius_servidor/planes.py</code>, cambia a propósito el nombre de un atributo de la marca Y en la tabla de traducción, guarda y vuelve a correr las pruebas de contrato. Mira qué pruebas fallan y qué dice el mensaje. Después deshaz el cambio.</span></li></ol><p><b>Qué observar:</b> que las pruebas de unidad corren en una fracción de segundo y las de punta a punta tardan bastante más, porque levantan el servidor y el BNG simulado; por eso hay muchas de las primeras y pocas de las segundas. Que el error que metiste en la tabla lo detectan las pruebas de contrato de la marca Y, y no las de la marca X: cada batería prueba solo lo que su marca acepta. Y que el mensaje de pytest dice qué atributo falla y por qué (<code>Y-... no está en ningún diccionario</code>, o <code>la marca Y no entiende ...</code>), que es lo que necesitas para corregir sin abrir un depurador.</p></div></section>
+<section><h2>Pruebas de contrato por fabricante: los atributos que cada marca acepta</h2><div class="prose"><p>Una <b>prueba de contrato</b> (<i>contract test</i>) comprueba que dos sistemas se entienden según un acuerdo escrito, sin probar todo lo demás. Aquí el acuerdo es entre la capa de traducción de Fibra Ejemplo y cada marca de BNG: qué atributos acepta, con qué nombre y tipo, cómo identifica una sesión en un CoA y qué contesta cuando algo no le gusta.</p><p>El capítulo <a href="04-diccionarios-y-vsa.html">Diccionarios y atributos de fabricante</a> cuenta por qué ese acuerdo cambia de una marca a otra y hasta de una versión de software a otra. Las pruebas de contrato lo escriben en código: por cada marca, y si hace falta por cada versión, un conjunto de casos con la respuesta esperada. Por ejemplo, para la marca X:</p><ul><li>Un Access-Accept con <code>PLAN-500</code> usa el atributo de perfil de la marca X, de su diccionario con el número de empresa 32473.</li><li>Un CoA identifica la sesión por <code>Acct-Session-Id</code>; si llega con un identificador que no existe, el BNG contesta NAK con <code>Error-Cause</code> 503 (<i>Session Context Not Found</i>, la sesión no existe).</li><li>Un CoA con un atributo que la marca no conoce recibe NAK con <code>Error-Cause</code> 401 (<i>Unsupported Attribute</i>, atributo no soportado).</li></ul><p>¿Contra qué se corren? Contra el BNG simulado, configurado para comportarse como cada marca. Eso solo es útil si el simulador se parece al equipo real, y por eso las pruebas de contrato tienen una segunda vida: cuando llega una versión nueva de software de un BNG, Noelia la instala en un BNG de laboratorio, el del capítulo <a href="12-desplegar-sin-cortar.html">Validar y desplegar sin cortar a nadie</a>, y corre la misma batería contra el equipo de verdad. Si el equipo contesta distinto que el simulador, se corrige el simulador y se agrega la diferencia al contrato. Así, el simulador aprende lo que hacen los equipos, y las pruebas de todos los días siguen siendo rápidas.</p></div><figure class="fig fig-comparacion" id="15-diagrama-3"><div class="lienzo"><svg viewBox="0 0 960 400" style="min-width:760px" role="img" aria-label="Matriz de contrato: seis reglas en filas y cuatro columnas, marca X actual, marca X versión nueva, marca Y y marca Z. La marca X actual acepta todo; la versión nueva de la marca X dejó de aceptar el CoA por la línea del cliente; la marca Y acepta el prefijo IPv6 solo con pool y el CoA por línea con otro atributo; la marca Z no acepta prefijo IPv6 delegado ni CoA por línea y expresa el prepago en minutos">
+  <defs><symbol id="a153-v" viewBox="0 0 20 20"><path d="M4 10.5l4 4 8-9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="a153-x" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></symbol>
+  <symbol id="a153-t" viewBox="0 0 20 20"><path d="M10 3L18 17H2Z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></symbol></defs>
+  <rect x="334" y="24" width="142" height="36" rx="6" class="caja"/><text x="405.0" y="47" text-anchor="middle" class="t t-s t-b">Marca X · actual</text>
+  <rect x="484" y="24" width="142" height="36" rx="6" class="c-fis"/><text x="555.0" y="47" text-anchor="middle" class="t t-s t-b">Marca X · versión nueva</text>
+  <rect x="634" y="24" width="142" height="36" rx="6" class="caja"/><text x="705.0" y="47" text-anchor="middle" class="t t-s t-b">Marca Y</text>
+  <rect x="784" y="24" width="142" height="36" rx="6" class="caja"/><text x="855.0" y="47" text-anchor="middle" class="t t-s t-b">Marca Z</text>
+  <line x1="20" y1="116" x2="930" y2="116" class="vida"/>
+  <text x="20" y="98.0" class="t t-s">Perfil del plan (atributo de fabricante)</text>
+  <use href="#a153-v" x="395.0" y="83.0" width="20" height="20" style="color:var(--good)"/>
+  <use href="#a153-v" x="545.0" y="83.0" width="20" height="20" style="color:var(--good)"/>
+  <use href="#a153-v" x="695.0" y="83.0" width="20" height="20" style="color:var(--good)"/>
+  <use href="#a153-v" x="845.0" y="83.0" width="20" height="20" style="color:var(--good)"/>
+  <line x1="20" y1="162" x2="930" y2="162" class="vida"/>
+  <text x="20" y="144.0" class="t t-s">IP fija (Framed-IP-Address)</text>
+  <use href="#a153-v" x="395.0" y="129.0" width="20" height="20" style="color:var(--good)"/>
+  <use href="#a153-v" x="545.0" y="129.0" width="20" height="20" style="color:var(--good)"/>
+  <use href="#a153-v" x="695.0" y="129.0" width="20" height="20" style="color:var(--good)"/>
+  <use href="#a153-v" x="845.0" y="129.0" width="20" height="20" style="color:var(--good)"/>
+  <line x1="20" y1="208" x2="930" y2="208" class="vida"/>
+  <text x="20" y="190.0" class="t t-s">Prefijo IPv6 (Delegated-IPv6-Prefix)</text>
+  <use href="#a153-v" x="395.0" y="175.0" width="20" height="20" style="color:var(--good)"/>
+  <use href="#a153-v" x="545.0" y="175.0" width="20" height="20" style="color:var(--good)"/>
+  <use href="#a153-t" x="643.0" y="176.0" width="18" height="18" style="color:var(--c-fis)"/><text x="665.0" y="189.0" class="t t-s">solo con pool</text>
+  <use href="#a153-x" x="845.0" y="175.0" width="20" height="20" style="color:var(--warm)"/>
+  <line x1="20" y1="254" x2="930" y2="254" class="vida"/>
+  <text x="20" y="236.0" class="t t-s">Prepago (Session-Timeout)</text>
+  <use href="#a153-v" x="395.0" y="221.0" width="20" height="20" style="color:var(--good)"/>
+  <use href="#a153-v" x="545.0" y="221.0" width="20" height="20" style="color:var(--good)"/>
+  <use href="#a153-v" x="695.0" y="221.0" width="20" height="20" style="color:var(--good)"/>
+  <use href="#a153-t" x="793.0" y="222.0" width="18" height="18" style="color:var(--c-fis)"/><text x="815.0" y="235.0" class="t t-s">en minutos</text>
+  <line x1="20" y1="300" x2="930" y2="300" class="vida"/>
+  <text x="20" y="282.0" class="t t-s">CoA por Acct-Session-Id</text>
+  <use href="#a153-v" x="395.0" y="267.0" width="20" height="20" style="color:var(--good)"/>
+  <use href="#a153-v" x="545.0" y="267.0" width="20" height="20" style="color:var(--good)"/>
+  <use href="#a153-v" x="695.0" y="267.0" width="20" height="20" style="color:var(--good)"/>
+  <use href="#a153-v" x="845.0" y="267.0" width="20" height="20" style="color:var(--good)"/>
+  <line x1="20" y1="346" x2="930" y2="346" class="vida"/>
+  <text x="20" y="328.0" class="t t-s">CoA por la línea del cliente</text>
+  <use href="#a153-v" x="395.0" y="313.0" width="20" height="20" style="color:var(--good)"/>
+  <rect x="486" y="304" width="138" height="38" rx="6" class="c-fis" style="stroke-width:2"/>
+  <use href="#a153-x" x="545.0" y="313.0" width="20" height="20" style="color:var(--warm)"/>
+  <use href="#a153-t" x="643.0" y="314.0" width="18" height="18" style="color:var(--c-fis)"/><text x="665.0" y="327.0" class="t t-s">otro atributo</text>
+  <use href="#a153-x" x="845.0" y="313.0" width="20" height="20" style="color:var(--warm)"/>
+  <text x="20" y="376" class="t t-s t-m">Visto: lo acepta igual · triángulo: lo acepta con otro nombre o formato · cruz: no lo acepta. La celda resaltada cambió con la versión nueva.</text>
+  <text x="20" y="396" class="t t-s t-m">Marcas ficticias; el número de empresa de la marca X es 32473, reservado para documentación (RFC 5612).</text>
+</svg></div><figcaption><b>La matriz de contrato.</b> Una tabla con seis filas, cada una una regla del contrato (el perfil del plan como atributo de fabricante, <code>Framed-IP-Address</code> para la IP fija, <code>Delegated-IPv6-Prefix</code>, <code>Session-Timeout</code> para el prepago, CoA por <code>Acct-Session-Id</code> y CoA por la línea del cliente), y cuatro columnas: la marca X con su versión actual, la marca X con la versión nueva que se está probando, la marca Y y la marca Z. Cada celda dice si la marca lo acepta (marca de visto), lo acepta con otro nombre o formato (triángulo, con la nota) o no lo acepta (cruz). La columna de la versión nueva de la marca X tiene una celda que cambió: el CoA por línea dejó de aceptarse, y esa es la fila que el despliegue tiene que resolver antes de actualizar.</figcaption></figure><div class="prose"><p>Escribe tú las pruebas. El servidor de la página tiene errores escondidos; el objetivo es encontrarlos con la menor cantidad de casos bien escritos.</p></div><div class="lab" id="15-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Escribe la prueba</h3></div><p class="hint">Elige qué casos agregar a la batería (corte, reconexión, cambio de plan en dos marcas, una orden repetida y una sesión que no existe) y, para cada uno, qué resultado esperas según el contrato. Corre pytest contra el servidor de la página y lee el resultado: mira cuáles fallan, si falla el servidor o falla tu prueba, y cuántos de los errores escondidos encontraste.</p><style>
+[id="15-lab-1"] .a15a-casos{display:grid;gap:8px}
+[id="15-lab-1"] .a15a-caso{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;align-items:center;background:var(--paper);border-radius:8px;padding:8px 10px}
+[id="15-lab-1"] .a15a-caso input[type=checkbox]{width:18px;height:18px}
+[id="15-lab-1"] .a15a-caso b{font:600 .88rem var(--f-display)}
+[id="15-lab-1"] .a15a-caso .a15a-esp{grid-column:2;display:flex;flex-wrap:wrap;gap:6px 12px;font:.82rem var(--f-display);color:var(--muted);align-items:center}
+[id="15-lab-1"] select{width:auto;max-width:100%}
+[id="15-lab-1"] pre.a15a-sal{font:.8rem/1.45 var(--f-mono);background:var(--paper);border-radius:8px;padding:10px 12px;white-space:pre-wrap;margin:.5rem 0;min-height:3em}
+[id="15-lab-1"] .a15a-pass{color:var(--good);font-weight:700}
+[id="15-lab-1"] .a15a-fail{color:var(--warm);font-weight:700}
+</style>
+<div class="a15a-casos" id="a15a-lista"></div>
+<div class="btns"><button type="button" id="a15a-run">Correr pytest</button><button type="button" id="a15a-todo">Marcar todos</button></div>
+<pre class="a15a-sal" id="a15a-sal" aria-live="polite">Elige casos y aprieta «Correr pytest».</pre>
+<div class="readout texto" id="a15a-out" aria-live="polite">Todavía no corriste ninguna prueba.</div>
+<p class="hint">El contrato: cortar deja la política <code>SUSPENDIDO</code>; reconectar devuelve al cliente al plan que tenía; cambiar de plan aplica el nuevo en cualquier marca; la misma orden repetida (misma clave de idempotencia) manda un solo CoA; si la sesión no existe, la orden queda en la base y la aplica la reconciliación. Marcos tenía <code>PLAN-500</code> antes del corte.</p></div></section>
+<section><h2>Pruebas de carga y de tormenta antes de que pasen de verdad</h2><div class="prose"><p>Las pruebas anteriores dicen si el sistema hace lo correcto. Una <b>prueba de carga</b> (<i>load test</i>) dice si lo sigue haciendo cuando le llegan muchos pedidos a la vez. Y una <b>prueba de tormenta</b> (<i>stress test</i>, también prueba de estrés) busca lo que pasa más allá: el punto en que se quiebra y cómo se recupera.</p><p>La herramienta del código de ejemplo es <code>herramientas/cargar.py</code>: toma las líneas de las casas de Las Acacias, manda Access-Request al ritmo que se le pide (o todos a la vez, como en una tormenta) y, al terminar, resume cuántos se mandaron, cuántos se aceptaron, cuántos se rechazaron, cuántos quedaron sin respuesta y la latencia en percentiles. Solo manda autenticaciones: para la mezcla real de la tercera regla, el BNG simulado agrega la contabilidad. Para cargas mayores, o para repartir la carga entre varias máquinas, hay herramientas del mercado como Locust, que se programa en Python, y el propio <code>radclient</code> con sus opciones de paralelismo.</p><p>Una prueba de carga bien hecha sigue cuatro reglas:</p><ol class="steps"><li><span><b>Subir de a poco.</b> Se empieza con pocos pedidos por segundo y se sube por escalones, de un minuto cada uno. Lo que se busca es el <b>codo</b> (<i>knee</i>) de la curva: el punto en que la latencia, plana hasta ahí, empieza a subir de golpe. La capacidad útil del servidor está un poco antes del codo, no en el punto en que empieza a perder pedidos.</span></li><li><span><b>Medir del lado del cliente.</b> La latencia que importa es la que ve el BNG, contada desde que sale el pedido hasta que llega la respuesta, en percentiles: el p95 y el p99 dicen más que el promedio.</span></li><li><span><b>Reproducir la mezcla real.</b> En la tormenta del capítulo <a href="13-cuando-vuelve-la-luz.html">Cuando vuelve la luz</a>, por cada autenticación llega un registro de inicio, y siguen llegando los avisos intermedios de toda la red. Una prueba solo con autenticaciones da una capacidad mentirosa.</span></li><li><span><b>Probar la recuperación.</b> Pasar el codo a propósito, sostener la sobrecarga un minuto y bajar: el servidor debería volver solo a su latencia normal. Si se queda lento después de que la carga bajó, tiene una fila que no se vacía o un recurso que no libera.</span></li></ol></div><figure class="fig fig-comparacion" id="15-diagrama-4"><div class="lienzo"><svg viewBox="0 0 960 380" style="min-width:740px" role="img" aria-label="Curva de una prueba de carga: la latencia p95 en escala logarítmica frente a los pedidos por segundo; casi plana en unos pocos milisegundos hasta unos 1.600 pedidos por segundo, donde está el codo, y casi vertical después; una línea punteada marca los 3 segundos que espera el BNG, y una franja la capacidad útil antes del codo">
+  <defs><marker id="a154-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-enl)"/></marker></defs>
+  <rect x="80" y="50" width="354.7" height="250" class="c-enl" style="stroke:none"/>
+  <text x="257.3" y="74" text-anchor="middle" class="t t-s t-b k-enl">capacidad útil</text>
+  <line x1="80" y1="300.0" x2="840" y2="300.0" class="vida"/><text x="72" y="304.0" text-anchor="end" class="t t-s t-m">1 ms</text>
+  <line x1="80" y1="232.4" x2="840" y2="232.4" class="vida"/><text x="72" y="236.4" text-anchor="end" class="t t-s t-m">10 ms</text>
+  <line x1="80" y1="164.8" x2="840" y2="164.8" class="vida"/><text x="72" y="168.8" text-anchor="end" class="t t-s t-m">100 ms</text>
+  <line x1="80" y1="97.2" x2="840" y2="97.2" class="vida"/><text x="72" y="101.2" text-anchor="end" class="t t-s t-m">1 s</text>
+  <text x="80.0" y="322" text-anchor="middle" class="t t-s t-m">0</text>
+  <text x="206.7" y="322" text-anchor="middle" class="t t-s t-m">500</text>
+  <text x="333.3" y="322" text-anchor="middle" class="t t-s t-m">1.000</text>
+  <text x="460.0" y="322" text-anchor="middle" class="t t-s t-m">1.500</text>
+  <text x="586.7" y="322" text-anchor="middle" class="t t-s t-m">2.000</text>
+  <text x="713.3" y="322" text-anchor="middle" class="t t-s t-m">2.500</text>
+  <text x="840.0" y="322" text-anchor="middle" class="t t-s t-m">3.000</text>
+  <text x="460" y="346" text-anchor="middle" class="t t-s t-m">pedidos por segundo del simulador</text>
+  <line x1="80" y1="65.0" x2="840" y2="65.0" class="ln" style="stroke-width:1.6;stroke-dasharray:6 4"/><text x="836" y="59.0" text-anchor="end" class="t t-s">3 s: el BNG deja de esperar y reintenta</text>
+  <line x1="80" y1="300" x2="840" y2="300" class="ln"/><line x1="80" y1="50" x2="80" y2="300" class="ln"/>
+  <polyline points="92.7,255.5 99.0,255.5 105.3,255.5 111.7,255.5 118.0,255.4 124.3,255.4 130.7,255.4 137.0,255.4 143.3,255.3 149.7,255.3 156.0,255.2 162.3,255.2 168.7,255.1 175.0,255.0 181.3,255.0 187.7,254.9 194.0,254.8 200.3,254.7 206.7,254.6 213.0,254.5 219.3,254.3 225.7,254.2 232.0,254.0 238.3,253.9 244.7,253.7 251.0,253.5 257.3,253.3 263.7,253.1 270.0,252.8 276.3,252.6 282.7,252.3 289.0,252.0 295.3,251.7 301.7,251.4 308.0,251.0 314.3,250.7 320.7,250.3 327.0,249.8 333.3,249.4 339.7,248.9 346.0,248.4 352.3,247.8 358.7,247.2 365.0,246.6 371.3,245.9 377.7,245.2 384.0,244.4 390.3,243.6 396.7,242.7 403.0,241.8 409.3,240.8 415.7,239.7 422.0,238.5 428.3,237.2 434.7,235.8 441.0,234.3 447.3,232.6 453.7,230.8 460.0,228.8 466.3,226.6 472.7,224.2 479.0,221.4 485.3,218.3 491.7,214.7 498.0,210.5 504.3,205.4 510.7,199.1 517.0,191.0 523.3,179.3 529.7,65.0 536.0,65.0 542.3,65.0 548.7,65.0 555.0,65.0 561.3,65.0 567.7,65.0 574.0,65.0 580.3,65.0 586.7,65.0 593.0,65.0 599.3,65.0 605.7,65.0 612.0,65.0 618.3,65.0 624.7,65.0 631.0,65.0 637.3,65.0 643.7,65.0 650.0,65.0 656.3,65.0 662.7,65.0 669.0,65.0 675.3,65.0 681.7,65.0 688.0,65.0 694.3,65.0 700.7,65.0 707.0,65.0 713.3,65.0 719.7,65.0 726.0,65.0 732.3,65.0 738.7,65.0 745.0,65.0 751.3,65.0 757.7,65.0 764.0,65.0 770.3,65.0 776.7,65.0 783.0,65.0 789.3,65.0 795.7,65.0 802.0,65.0 808.3,65.0 814.7,65.0 821.0,65.0 827.3,65.0 833.7,65.0 840.0,65.0" class="ln s-apl" style="stroke-width:3"/>
+  <circle cx="498.0" cy="210.5" r="5" style="fill:var(--c-apl)"/><text x="508.0" y="228.5" class="t t-s t-b">codo ≈ 1.600/s</text>
+  <line x1="206.7" y1="250" x2="434.7" y2="250" class="ln s-enl" style="stroke-width:2" marker-end="url(#a154-enl)"/><text x="206.7" y="242" class="t t-s">margen sobre la tormenta de la zona norte (unos 500/s)</text>
+  <text x="80" y="36" class="t t-s t-m">latencia p95, escala logarítmica · servidor con caché y cuatro procesos · números de ejemplo</text>
+</svg></div><figcaption><b>La curva de una prueba de carga.</b> En el eje horizontal, los pedidos por segundo que manda el simulador, de 0 a 3.000; en el vertical, la latencia p95, en escala logarítmica. La curva es casi plana, en unos pocos milisegundos, hasta unos 1.600 pedidos por segundo; ahí está el codo, y desde ahí sube casi vertical. Una línea punteada horizontal marca los 3 segundos que espera el BNG: donde la curva la cruza, empiezan los pedidos perdidos. Una franja sombreada antes del codo marca la capacidad útil, y una flecha muestra el margen que hace falta para la tormenta de la zona norte. Números de ejemplo.</figcaption></figure><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Busca el codo de tu servidor</h3></div><p>Vas a correr la búsqueda automática del punto de quiebre que trae el proyecto: sube los pedidos por segundo por escalones contra tu servidor RADIUS hasta que la latencia p95 pasa de 100 milisegundos o se pierde más del 1 %. Todo corre en <code>127.0.0.1</code>. Necesitas el servidor del proyecto corriendo en otra terminal, como en la práctica anterior.</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m radius_servidor --auth 1812 --acct 1813</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m soluciones.cap15.buscar_quiebre --desde 50 --p95 100</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m soluciones.cap15.buscar_quiebre --desde 50 --p95 20</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Con el servidor corriendo, lanza la búsqueda y anota cada escalón: pedidos por segundo, latencia p95 y pedidos perdidos.</span></li><li><span>Anota en qué escalón se detuvo. Ese es el codo de tu servidor en tu computadora.</span></li><li><span>Repite con un límite más exigente, 20 milisegundos, y compara dónde se detiene.</span></li></ol><p><b>Qué observar:</b> que la latencia casi no cambia en los primeros escalones y de pronto se multiplica: la forma de la curva de la figura de arriba. Con un límite más exigente, la búsqueda se detiene antes, y eso es lo que define la capacidad útil: no lo que el servidor alcanza a contestar, sino lo que contesta a tiempo. El número depende de tu máquina; en una de prueba ronda unos cientos de pedidos por segundo, con SQLite y un solo proceso.</p></div><div class="lab" id="15-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Prueba de carga</h3></div><p class="hint">Sube los pedidos por segundo del simulador y mira, en la curva, la latencia p50 y p95 del servidor y los pedidos sin respuesta. Cambia la configuración del servidor (con o sin caché, uno o cuatro procesos) y aprieta «Rampa» para que la prueba suba sola por escalones hasta encontrar el codo.</p><style>
+[id="15-lab-2"] .a15b-op{display:flex;flex-wrap:wrap;gap:6px 18px;margin:.4rem 0;align-items:center}
+[id="15-lab-2"] .a15b-op label{display:flex;gap:6px;align-items:center;font:600 .85rem var(--f-display);color:var(--ink);cursor:pointer}
+[id="15-lab-2"] svg{min-width:520px;width:100%;height:auto;display:block;background:var(--card);border-radius:8px;font-family:var(--f-display)}
+[id="15-lab-2"] svg .eje{stroke:var(--line);stroke-width:1}
+[id="15-lab-2"] svg .rej{stroke:var(--grid);stroke-width:1}
+[id="15-lab-2"] svg .tx{fill:var(--muted);font-size:12px}
+[id="15-lab-2"] svg .p95{fill:none;stroke:var(--warm);stroke-width:2.5}
+[id="15-lab-2"] svg .p50{fill:none;stroke:var(--accent);stroke-width:2}
+[id="15-lab-2"] svg .to{stroke:var(--muted);stroke-width:1.5;stroke-dasharray:6 4}
+[id="15-lab-2"] svg .util{fill:var(--good-soft)}
+[id="15-lab-2"] svg .cur{stroke:var(--ink);stroke-width:1.5}
+[id="15-lab-2"] svg .pt{fill:var(--ink)}
+[id="15-lab-2"] .a15b-ley{display:flex;flex-wrap:wrap;gap:4px 16px;font:.82rem var(--f-display);color:var(--muted);margin:.3rem 0}
+[id="15-lab-2"] .a15b-ley i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:5px}
+</style>
+<div class="ctls">
+  <label class="ctl">Pedidos por segundo del simulador <output id="a15b-lv">400</output><input type="range" id="a15b-l" min="50" max="3000" step="50" value="400" aria-label="Pedidos por segundo que manda el simulador"></label>
+</div>
+<div class="a15b-op">
+  <label><input type="checkbox" id="a15b-cache"> Caché de planes y clientes</label>
+  <label><input type="checkbox" id="a15b-proc"> Cuatro procesos (en vez de uno)</label>
+</div>
+<div class="btns"><button type="button" id="a15b-rampa">Rampa: subir por escalones hasta el codo</button></div>
+<div class="a15b-ley" aria-hidden="true"><span><i style="background:var(--warm)"></i>latencia p95</span><span><i style="background:var(--accent)"></i>latencia p50</span><span><i style="background:var(--good-soft);height:10px"></i>capacidad útil (antes del codo)</span><span><i style="border-top:2px dashed var(--muted)"></i>3 s: el BNG deja de esperar</span></div>
+<div class="lab-desliza" style="overflow-x:auto"><svg id="a15b-g" viewBox="0 0 640 260" role="img" aria-label="Latencia p50 y p95 del servidor RADIUS según los pedidos por segundo de la prueba de carga, con el codo y el límite de 3 segundos"></svg></div>
+<div class="readout texto" id="a15b-out" aria-live="polite"></div>
+<p class="hint">Modelo de colas simplificado con números de ejemplo: cada proceso atiende unos 150 pedidos por segundo sin caché y unos 450 con caché; cada escalón dura un minuto.</p></div><div class="prose"><p>Una prueba de carga contra el servidor de producción, con clientes reales, no se hace nunca. Se hace contra una copia: el mismo programa, una base del mismo tamaño y una máquina parecida. Y se hace antes de que la tormenta llegue, no después.</p></div></section>
+<section><h2>Datos de prueba: las 512 casas de Las Acacias como población simulada</h2><div class="prose"><p>Todas estas pruebas necesitan clientes, y no pueden ser los de verdad: una base copiada de producción tiene nombres, direcciones y hábitos de navegación de personas reales, y el capítulo <a href="14-seguridad.html">Seguridad</a> explica por qué esos datos no salen de donde están. Por eso el código de ejemplo genera su propia población: <code>python -m radius_servidor init</code> crea <code>suscriptores.db</code> con las casas de Las Acacias: el barrio tiene 512, y las 202 que tienen servicio están en la base, cada una con su línea, su plan y su estado.</p><p>Una buena población de prueba se parece a la real en lo que importa y no copia nada de ella:</p><ul><li><b>Las mismas formas.</b> Ocho puertos de la tarjeta 5 de la <code>OLT-NORTE-1</code>, 64 casas por puerto y la línea de cada una con el formato que usa el BNG (<code>OLT-NORTE-1 xpon 0/5/P:N</code>), las S-VLAN y C-VLAN que corresponden, y las direcciones del pool <code>100.64.12.0/22</code> y de las IP fijas de <code>198.51.100.0/25</code>.</li><li><b>Los mismos estados y en proporciones parecidas.</b> Mayoría de clientes activos con <code>PLAN-200</code> o <code>PLAN-500</code>, unos pocos suspendidos, algunos en prueba, algunos dados de baja y algunas casas sin servicio, porque el barrio no tiene el cien por ciento contratado.</li><li><b>Los casos raros, a propósito.</b> Una casa con IP fija, una que cambió de equipo, una línea que aparece dos veces por un error de carga, un cliente con un plan que ya no se vende. Son los que rompen el código.</li><li><b>Los personajes conocidos, en su lugar.</b> Elena en <code>0/5/3:1</code> con <code>100.64.12.37</code>, Carmen en <code>0/5/3:5</code> con <code>100.64.12.142</code> y Hogar 500 + Voz, Marcos suspendido por una factura vencida. Así, una prueba que falla dice «la reconexión de Marcos no llegó al BNG», y cualquiera del equipo sabe de qué se habla.</li><li><b>Reproducible.</b> El generador usa una <b>semilla</b> (<i>seed</i>) fija para su azar: cada vez que se corre, crea exactamente la misma población. Una prueba que falla hoy falla igual mañana, y se puede investigar.</li></ul></div><div class="caso"><b>Un caso real</b><p>Un operador FTTH de la región probaba su servidor RADIUS con una docena de clientes de prueba, todos activos y con el mismo plan. Pasaba todas las pruebas. En producción, el primer fin de mes con cortes masivos dejó a cientos de clientes suspendidos con un plan que ya no existía en los BNG, porque el código de reconexión buscaba el plan del cliente en una tabla que solo tenía los planes vigentes. Ninguno de los clientes de prueba tenía un plan viejo. El equipo reemplazó sus doce clientes por una población generada con la forma de un barrio completo, con todos los estados y los casos raros que había visto en producción, y agregó una regla: cada error que llega de producción se convierte primero en un caso de la población de prueba y en una prueba que falla, y después se corrige.</p></div><div class="prose"><p>Volvamos al cambio de Ramiro. El jueves a las cinco, la batería completa pasa, incluidas las pruebas de contrato de la marca Y que antes fallaban a propósito. La prueba de carga de esa semana da el mismo codo que la anterior. El viernes, el cambio pasa al BNG de laboratorio, y el lunes, a <code>BNG-SUR-1</code>, el primer BNG de la marca Y en producción. Ningún cliente fue parte de las pruebas.</p><p>La regla con la que cierra este capítulo: <b>todo lo que hace el sistema se puede ensayar con clientes y BNG simulados; la red de verdad es el último lugar donde se prueba.</b></p></div><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué diferencia hay entre <code>radtest</code> y <code>radclient</code>?</summary><p><code>radtest</code> es un atajo para mandar un Access-Request con usuario y clave; <code>radclient</code> manda cualquier pedido (autenticación, contabilidad, Status-Server, CoA o desconexión) con los atributos que se le den, por ejemplo la línea de un cliente IPoE.</p></details><details><summary>¿Por qué la pirámide de pruebas tiene muchas pruebas de unidad y pocas de punta a punta?</summary><p>Porque las de unidad son rápidas y baratas y señalan exactamente qué regla se rompió, mientras que las de punta a punta son lentas y caras aunque prueban el sistema completo; se usan pocas para lo que solo ellas pueden probar.</p></details><details><summary>¿Qué puede hacer un BNG simulado que un BNG real no permite en una prueba?</summary><p>Descomponerse a propósito: tardar en contestar, perder paquetes, contestar NAK a ciertos CoA o reiniciarse en medio de una prueba.</p></details><details><summary>¿Contra qué se corren las pruebas de contrato y por qué también contra un BNG de laboratorio?</summary><p>Todos los días contra el BNG simulado configurado como cada marca; con cada versión nueva de software, contra un BNG real de laboratorio, para comprobar que el simulador se sigue pareciendo al equipo y corregirlo si no.</p></details><details><summary>¿Qué es el codo de una prueba de carga y dónde está la capacidad útil?</summary><p>El punto en que la latencia, plana hasta ahí, empieza a subir de golpe. La capacidad útil está un poco antes del codo, no en el punto en que empiezan a perderse pedidos.</p></details><details><summary>¿Por qué la población de prueba usa una semilla fija?</summary><p>Para que cada vez se genere exactamente la misma población, y una prueba que falla hoy falle igual mañana y se pueda investigar.</p></details></div><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es la integración continua y cómo decide una tubería si un cambio puede pasar a la etapa siguiente?<small>Pista: busca «continuous integration pipeline quality gate».</small></li><li>¿Qué son las pruebas basadas en propiedades y cómo encuentran casos raros que nadie escribió a mano?<small>Pista: busca «property-based testing Hypothesis Python».</small></li><li>¿Qué son los dobles de prueba (<i>mocks</i>, <i>stubs</i>, <i>fakes</i>) y en cuál de esas categorías cae un BNG simulado?<small>Pista: busca «test doubles Martin Fowler mocks aren't stubs».</small></li><li>¿Qué es la ingeniería del caos y cómo prueban algunas empresas sus sistemas apagando piezas en producción?<small>Pista: busca «chaos engineering principles».</small></li><li>¿Qué es la omisión coordinada (<i>coordinated omission</i>) y por qué hace que algunas herramientas de carga muestren latencias más bajas que las reales?<small>Pista: busca «coordinated omission latency measurement».</small></li></ol></div><div class="vids"><span>Para saber más</span><a class="vid" href="https://freeradius.org/radiusd/man/radclient.html" target="_blank" rel="noopener">radclient, página de manual de FreeRADIUS (inglés) <small>referencia</small></a><a class="vid" href="https://freeradius.org/radiusd/man/radtest.html" target="_blank" rel="noopener">radtest, página de manual de FreeRADIUS (inglés) <small>referencia</small></a><a class="vid" href="https://docs.pytest.org/en/stable/" target="_blank" rel="noopener">Documentación de pytest (inglés) <small>referencia</small></a><a class="vid" href="https://pypi.org/project/pyrad/" target="_blank" rel="noopener">pyrad en PyPI (inglés) <small>biblioteca</small></a><a class="vid" href="https://locust.io/" target="_blank" rel="noopener">Locust, herramienta de pruebas de carga en Python (inglés) <small>herramienta</small></a><a class="vid" href="https://aaramirez.github.io/gestores-de-olt/16-escala-y-operacion.html" target="_blank" rel="noopener">Escala y operación, del curso Gestores de OLT <small>lectura (la pirámide de pruebas y la matriz de compatibilidad del gestor)</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const C=[
+    {id:'test_corte_marcos',t:'Corte de Marcos (casa 37, BNG-NORTE-1, marca X)',campo:'política después',ops:['SUSPENDIDO','PLAN-500','sin cambio'],bien:0,real:'SUSPENDIDO',err:null},
+    {id:'test_reconexion_marcos',t:'Reconexión de Marcos tras pagar',campo:'política después',ops:['PLAN-200','PLAN-500','SUSPENDIDO'],bien:1,real:'PLAN-500',err:null},
+    {id:'test_cambio_plan_elena_marca_x',t:'Cambio de plan de Elena 200 → 500 (BNG-NORTE-1, marca X)',campo:'política después',ops:['PLAN-500','PLAN-200'],bien:0,real:'PLAN-500',err:null},
+    {id:'test_cambio_plan_marca_y',t:'Cambio de plan 200 → 500 de una casa en BNG-SUR-1 (marca Y)',campo:'política después',ops:['PLAN-500','PLAN-200'],bien:0,real:'PLAN-200',err:'A',det:'el BNG contestó CoA-NAK, Error-Cause 401 (Unsupported Attribute): la traducción mandó el atributo de perfil de la marca X'},
+    {id:'test_orden_repetida',t:'La misma orden de corte llega dos veces (misma clave de idempotencia)',campo:'CoA enviados',ops:['1','2'],bien:0,real:'2',err:'B',det:'el servicio mandó 2 CoA: la segunda orden no se reconoció como repetida'},
+    {id:'test_sesion_inexistente',t:'Corte de un cliente sin sesión abierta',campo:'estado de la orden',ops:['pendiente para la reconciliación','error 500'],bien:0,real:'pendiente para la reconciliación',err:null}
+  ];
+  $('#a15a-lista').innerHTML=C.map((c,i)=>'<div class="a15a-caso"><input type="checkbox" id="a15a-c'+i+'" aria-label="Agregar '+c.t+'"><b><label for="a15a-c'+i+'">'+c.t+'</label></b><span class="a15a-esp">esperado · '+c.campo+': <select id="a15a-s'+i+'" aria-label="Valor esperado de '+c.t+'">'+c.ops.map(o=>'<option>'+o+'</option>').join('')+'</select></span></div>').join('');
+  function correr(){
+    const sel=C.map((c,i)=>({c,on:$('#a15a-c'+i).checked,esp:$('#a15a-s'+i).value})).filter(x=>x.on);
+    if(!sel.length){$('#a15a-sal').textContent='no tests ran: marca al menos un caso';$('#a15a-out').innerHTML='';return;}
+    let pas=0,fal=0; const errEnc=new Set(); const lin=[], det=[]; let pruebaMal=0;
+    sel.forEach(({c,esp})=>{
+      const ok=esp===c.real;
+      lin.push('tests/test_ordenes_api.py::'+c.id+' '+(ok?'<span class="a15a-pass">PASSED</span>':'<span class="a15a-fail">FAILED</span>'));
+      if(ok)pas++; else{fal++;
+        const espBien=c.ops[c.bien];
+        det.push('<span class="a15a-fail">____ '+c.id+' ____</span>\n    assert sesion.'+(c.campo==='CoA enviados'?'coa_enviados':c.campo==='estado de la orden'?'estado_orden':'politica')+' == "'+esp+'"\nE   AssertionError: obtuvo "'+c.real+'", esperaba "'+esp+'"'+(c.det?'\nE   ('+c.det+')':''));
+        if(esp===espBien&&c.err)errEnc.add(c.err); else if(esp!==espBien)pruebaMal++;
+      }
+      if(ok&&esp!==c.ops[c.bien])pruebaMal++;
+    });
+    $('#a15a-sal').innerHTML=lin.join('\n')+(det.length?'\n\n'+det.join('\n\n'):'')+'\n\n'+(fal?'<span class="a15a-fail">':'<span class="a15a-pass">')+'==== '+(fal?fal+' failed, ':'')+pas+' passed in 0.'+(30+sel.length*7)+'s ====</span>';
+    const elegidos=sel.map(x=>C.indexOf(x.c));
+    const cubre=['A','B'].filter(e=>C.some((c,i)=>c.err===e&&elegidos.includes(i)));
+    const msg=[];
+    msg.push('<span class="'+(errEnc.size===2&&!pruebaMal?'big':'warn')+'">Errores del servidor encontrados: '+errEnc.size+' de 2</span>');
+    if(pruebaMal)msg.push('<span class="warn">'+pruebaMal+' de tus pruebas espera algo distinto de lo que dice el contrato. Una prueba mal escrita puede fallar con un servidor sano, o pasar con uno roto. Relee el contrato de abajo.</span>');
+    if(errEnc.size<2&&cubre.length<2)msg.push('<span>Hay errores que ninguno de tus casos toca. Pista: ¿probaste las dos marcas? ¿Y qué pasa si el BSS manda dos veces lo mismo?</span>');
+    if(errEnc.size===2&&!pruebaMal)msg.push('<span>Encontraste los dos: la traducción de la marca Y (un error de contrato por marca) y la idempotencia (un error que solo aparece si se prueba el reintento). Los dos habrían pasado con pruebas que solo miran el caso feliz de la marca X.</span>');
+    else if(!pruebaMal&&fal===0)msg.push('<span>Todo pasa, pero eso solo dice que el servidor cumple lo que probaste.</span>');
+    $('#a15a-out').innerHTML=msg.join('');
+  }
+  $('#a15a-run').addEventListener('click',correr);
+  $('#a15a-todo').addEventListener('click',()=>C.forEach((c,i)=>$('#a15a-c'+i).checked=true));
+})();
+</script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const f=(x,d)=>{const s=(+x).toFixed(d||0).split('.');s[0]=s[0].replace(/\B(?=(\d{3})+(?!\d))/g,'.');return s[1]&&+s[1]?s[0]+','+s[1].replace(/0+$/,''):s[0];};
+  const ms=v=>v>=1000?f(v/1000,1)+' s':f(v,v<10?1:0)+' ms';
+  function cfg(){const mu=$('#a15b-cache').checked?450:150,c=$('#a15b-proc').checked?4:1;return {mu,c,C:mu*c,s0:1000/mu};}
+  function medir(l,k){
+    const r=l/k.C;
+    if(r>=0.98){const perd=Math.max(0,1-k.C/l)+0.01;return {p50:3000*0.6,p95:3000,perd:Math.min(1,perd)};}
+    const wq=k.s0*Math.pow(r,Math.sqrt(2*(k.c+1))-1)/(k.c*(1-r));
+    const p50=1+k.s0+0.7*wq, p95=1+k.s0*1.6+3*wq;
+    return {p50:Math.min(p50,3000),p95:Math.min(p95,3000),perd:p95>=3000?0.02:0};
+  }
+  function codo(k){const base=medir(10,k).p95;for(let l=50;l<=6000;l+=10){if(medir(l,k).p95>5*base)return l;}return 6000;}
+  function dibujar(l,k){
+    const X=v=>60+v/3000*540, lo=Math.log10(1), hi=Math.log10(5000), Y=v=>220-(Math.log10(Math.max(1,v))-lo)/(hi-lo)*190;
+    const kn=codo(k); let h='';
+    h+='<rect x="60" y="30" width="'+Math.max(0,Math.min(X(kn*0.85),600)-60)+'" height="190" class="util"/>';
+    [1,10,100,1000].forEach(v=>{h+='<line x1="60" y1="'+Y(v)+'" x2="600" y2="'+Y(v)+'" class="rej"/><text x="54" y="'+(Y(v)+4)+'" text-anchor="end" class="tx">'+ms(v)+'</text>';});
+    for(let v=0;v<=3000;v+=500)h+='<text x="'+X(v)+'" y="238" text-anchor="middle" class="tx">'+f(v)+'</text>';
+    h+='<text x="330" y="254" text-anchor="middle" class="tx">pedidos por segundo</text>';
+    h+='<line x1="60" y1="'+Y(3000)+'" x2="600" y2="'+Y(3000)+'" class="to"/>';
+    h+='<line x1="60" y1="220" x2="600" y2="220" class="eje"/><line x1="60" y1="30" x2="60" y2="220" class="eje"/>';
+    let a='',b='';for(let v=50;v<=3000;v+=25){const m=medir(v,k);a+=X(v).toFixed(1)+','+Y(m.p95).toFixed(1)+' ';b+=X(v).toFixed(1)+','+Y(m.p50).toFixed(1)+' ';}
+    h+='<polyline class="p50" points="'+b+'"/><polyline class="p95" points="'+a+'"/>';
+    if(kn<=3000)h+='<text x="'+Math.min(X(kn)+4,520)+'" y="64" class="tx">codo ≈ '+f(Math.round(kn/50)*50)+'/s</text>';
+    const m=medir(l,k);h+='<line x1="'+X(l)+'" y1="30" x2="'+X(l)+'" y2="220" class="cur"/><circle cx="'+X(l)+'" cy="'+Y(m.p95)+'" r="4" class="pt"/>';
+    h+='<text x="60" y="18" class="tx">latencia (escala logarítmica)</text>';
+    $('#a15b-g').innerHTML=h;
+  }
+  function calc(){
+    const l=+$('#a15b-l').value,k=cfg(),m=medir(l,k),kn=codo(k);
+    $('#a15b-lv').textContent=f(l);
+    dibujar(l,k);
+    const est=m.perd>0?'warn':l>kn?'warn':'big';
+    $('#a15b-out').innerHTML='<span class="'+est+'">A '+f(l)+' pedidos por segundo: p50 '+ms(m.p50)+', p95 '+ms(m.p95)+(m.perd>0?', '+f(m.perd*100)+' % sin respuesta':', nada se pierde')+'</span>'+
+      '<span>Capacidad teórica de esta configuración: unos '+f(k.C)+' pedidos por segundo ('+k.c+(k.c>1?' procesos':' proceso')+' × '+k.mu+'). El codo está cerca de '+f(Math.round(kn/50)*50)+' por segundo: la capacidad útil es un poco menos.</span>'+
+      '<span>'+(l<kn*0.85?'Zona cómoda: la latencia casi no depende de la carga.':l<kn?'Cerca del codo: un poco más de carga y la latencia se dispara.':m.perd>0?'Más allá de la capacidad: la fila crece todo el escalón, el BNG deja de esperar y reintenta.':'Pasaste el codo: todavía contesta, pero cada pedido de más suma mucha espera.')+'</span>';
+  }
+  let anim=null;
+  $('#a15b-rampa').addEventListener('click',()=>{
+    if(anim){clearInterval(anim);anim=null;return;}
+    const el=$('#a15b-l'); el.value=50; calc();
+    anim=setInterval(()=>{const l=+el.value,k=cfg(),m=medir(l,k);
+      if(m.p95>1000||m.perd>0.01||l>=3000){clearInterval(anim);anim=null;calc();$('#a15b-out').insertAdjacentHTML('afterbegin','<span class="warn">La rampa se detuvo en '+f(l)+' pedidos por segundo: p95 por encima de 1 s o pedidos perdidos.</span>');return;}
+      el.value=Math.min(3000,l+50);calc();},120);
+  });
+  $('#a15b-l').addEventListener('input',calc);
+  ['#a15b-cache','#a15b-proc'].forEach(s=>$(s).addEventListener('change',calc));
+  calc();
+})();
+</script>
+</body>
+</html>

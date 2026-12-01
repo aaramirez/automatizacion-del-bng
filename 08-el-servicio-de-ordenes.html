@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>El servicio de órdenes · Automatizar el BNG: RADIUS, políticas y configuración como código · Automatizar el BNG: RADIUS, políticas y configuración como código</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Cómo se construye el software que gestiona los BNG de un operador: el servidor RADIUS y su base de suscriptores, los atributos de cada fabricante, el servicio que convierte las órdenes del negocio en RADIUS y CoA, la contabilidad, la configuración del BNG como código con plantillas, NETCONF y gNMI, y la escala, la seguridad, las pruebas y la operación de todo eso.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="el-servicio-de-ordenes">
+<header class="topbar"><a class="brand" href="index.html"><b>Automatizar</b> el BNG</a><span class="eyebrow">Curso visual e interactivo · Telco</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 08 DE 16</span><h1>El servicio de órdenes: del BSS a RADIUS y CoA</h1><p class="lede">El BSS decide que una cuenta entra en mora; tres segundos después, la sesión de esa casa ya está en el portal de pago. En el medio hay un programa que recibe la orden, la guarda, cambia la base, encuentra la sesión, manda el CoA y, si algo falla, lo vuelve a intentar sin duplicar nada. Este capítulo lo construye.</p></header>
+<section><div class="prose"><p>Último día del mes, 00:05. El sistema de facturación de Fibra Ejemplo termina su proceso de cobranza y decide que 40 casas de Las Acacias pasan a mora. En los próximos diez minutos van a llegar al servicio de órdenes 40 pedidos de corte, cada uno con su número de orden, y el servicio tiene que convertir cada uno en una sesión que, sin cortarse, pasa al portal de pago.</p><p>Ramiro sabe, por el capítulo <a href="07-coa-desde-el-codigo.html">CoA y Disconnect desde el código</a>, que algunos de esos CoA van a fallar: un BNG ocupado, una casa que justo se desconectó, un paquete perdido. Y sabe algo peor: a las 10:00 de la mañana, alguna de esas casas va a pagar desde el celular, y el sistema de facturación, que no recibió a tiempo la confirmación, va a mandar la misma reconexión dos veces. Este capítulo trata de cómo se escribe un servicio que no pierde la primera orden ni cumple dos veces la segunda.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en la ventanilla de pedidos de una cocina. El mozo trae una comanda con su número; el cocinero la clava en el riel, la anota y recién entonces cocina. Si el mozo, nervioso, vuelve a traer la misma comanda, el cocinero mira el número, ve que ya la tiene y no cocina dos veces el mismo plato. Si una comanda vieja aparece tarde debajo de una bandeja («la mesa 4 cancela el postre», escrita antes de que la mesa 4 pidiera otro), el cocinero mira la hora y la descarta. Y al cierre, alguien recorre las mesas y compara lo que dice cada comanda con lo que de verdad se sirvió.</p></div><div class="prose"><p>En el servicio de órdenes, el número de comanda es la <b>clave de idempotencia</b>, el riel es la <b>cola</b>, la hora es la <b>fecha de emisión</b> de la orden y el recorrido del cierre es la <b>reconciliación</b>.</p></div></section>
+<section><h2>El contrato con el BSS: órdenes, respuestas y eventos</h2><div class="prose"><p>El <b>BSS</b> (<i>Business Support Systems</i>, sistemas de soporte al negocio) es el dueño del contrato y de la cobranza (curso <a href="https://aaramirez.github.io/bss/temario.html" target="_blank" rel="noopener">BSS</a>). No sabe nada de BNG, de RADIUS ni de sesiones, y no debería: le habla al servicio de órdenes en el idioma del negocio. Ese idioma es el <b>contrato</b> de la <b>API</b> (<i>Application Programming Interface</i>, interfaz de programación de aplicaciones) del servicio, y conviene escribirlo antes que el código. El diseño de APIs en general está en el curso <a href="https://aaramirez.github.io/backend/temario.html" target="_blank" rel="noopener">Backend y APIs</a>; aquí, lo que necesita este servicio.</p><p>En el proyecto del curso, el servicio es una aplicación <b>FastAPI</b>, una biblioteca pública de Python para escribir APIs web, y su contrato tiene tres partes.</p><p><b>La orden.</b> El BSS manda un pedido <b>HTTP</b> (<i>Hypertext Transfer Protocol</i>, protocolo de transferencia de hipertexto) <code>POST /ordenes</code> con un cuerpo en <b>JSON</b> (<i>JavaScript Object Notation</i>, notación de objetos de JavaScript):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">POST /ordenes</span>
+<span class="ln">Idempotency-Key: bss-OS-80455</span>
+<span class="ln">X-Sistema: bss</span>
+<span class="ln"></span>
+<span class="ln">{"orden": "OS-80455", "tipo": "cambiar-plan", "cliente": 48211, "plan": "PLAN-500",</span>
+<span class="ln"> "emitida": "2026-11-27T20:30:00"}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Los tipos son cuatro: <code>cortar</code>, <code>reconectar</code>, <code>cambiar-plan</code> y <code>baja</code>. Fíjate en lo que <b>no</b> viene: ni el BNG, ni la línea, ni el atributo de la marca. El BSS dice qué quiere el negocio; dónde y cómo, lo resuelve el servicio.</p><p><b>La respuesta.</b> El servicio contesta enseguida, sin esperar al BNG, con un <b>202</b> (<i>Accepted</i>, aceptada): «la recibí, la guardé y la voy a cumplir». La respuesta trae el estado de antes y el de después, y una dirección para seguirla:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">{"orden": "OS-80455", "clave": "bss-OS-80455", "cliente": 48211, "nombre": "Elena Paredes",</span>
+<span class="ln"> "tipo": "cambiar-plan", "antes": {"estado": "activo", "plan": "PLAN-200"},</span>
+<span class="ln"> "despues": {"estado": "activo", "plan": "PLAN-500"},</span>
+<span class="ln"> "estado": "encolada", "seguimiento": "/ordenes/bss-OS-80455"}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Si la orden no se puede cumplir, el rechazo también es inmediato y dice por qué: <b>404</b> si el cliente no existe, <b>422</b> si la orden está mal escrita (un tipo o un plan que no existe), <b>409</b> si choca con el estado del cliente (una transición que la máquina de estados no permite, o una orden atrasada, como se ve más abajo).</p><p><b>Los eventos.</b> Cuando la orden termina, de verdad, en la sesión, el BSS quiere saberlo: para avisarle al cliente, para cerrar el caso de atención, para cobrar un cargo de reconexión. Puede preguntar (<code>GET /ordenes/bss-OS-80455</code>) o, mejor, recibir un <b>evento</b> cuando el estado cambia: <code>aplicada</code>, <code>sin-sesion</code> (no había sesión abierta: el cliente lo recibirá al conectarse) o <code>fallida</code>.</p><p>¿Por qué 202 y no esperar al BNG? Porque el BNG puede tardar, reintentar o estar caído, y el BSS no tiene por qué esperar. Responder «aceptada» y avisar después separa el tiempo del negocio (milisegundos) del de la red (a veces minutos). El capítulo <a href="02-el-recorrido-de-una-orden.html">El recorrido de una orden</a> discute cuándo conviene cada estilo.</p></div></section>
+<section><h2>El orden de los pasos: primero la base, después la sesión</h2><div class="prose"><p>Recibida la orden, el servicio hace dos cosas: cambia la base de suscriptores y cambia la sesión. El orden no es indiferente.</p><p><b>Si primero cambia la base y el CoA falla</b>, la sesión queda con lo viejo un rato. Pero la base ya dice lo nuevo: el próximo Access-Request de esa casa recibe la respuesta correcta, el trabajo se reintenta y, si todo falla, la reconciliación de la noche encuentra la diferencia. Nada se pierde.</p><p><b>Si primero manda el CoA y después la base falla</b>, la sesión tiene lo nuevo, pero la base dice lo viejo. El día que la casa se reconecte (un corte de luz, un reinicio de la ONT), RADIUS le va a responder lo que dice la base. El cambio se pierde, y nadie se entera. Es lo que viste en la práctica del capítulo 7: un CoA mandado a mano, sin tocar la base, se deshace en la próxima sesión.</p><p>Por eso el servicio del proyecto hace, en una sola <b>transacción</b> (<i>transaction</i>) de la base, cuatro escrituras: guarda la orden, cambia la ficha del cliente, anota la auditoría y deja un trabajo en la cola. O entran las cuatro, o ninguna. Recién después, fuera de la transacción, un <b>trabajador</b> (<i>worker</i>) toma el trabajo de la cola y manda el CoA. Este patrón, el de escribir «lo que hay que avisar» en la misma transacción que el cambio, se conoce como <b>bandeja de salida</b> (<i>outbox pattern</i>): garantiza que no exista un cambio en la base sin su trabajo pendiente, ni un trabajo sin su cambio.</p></div><figure class="fig fig-flujo" id="08-diagrama-1"><div class="lienzo"><svg viewBox="0 0 960 500" style="min-width:780px" role="img" aria-label="Una orden de punta a punta. El BSS manda POST /ordenes con su Idempotency-Key; en una sola transacción la API guarda la orden, cambia la ficha, anota la auditoría y encola el trabajo; responde 202 al BSS. El trabajador toma el trabajo, busca la sesión viva del cliente, manda el CoA con el plan que dice la base en ese momento, recibe el ACK de BNG-NORTE-1, marca la orden como aplicada y el BSS recibe el evento. El tiempo del negocio son milisegundos; el de la red, de un segundo a varios minutos">
+  <defs>
+    <marker id="a81-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+  </defs>
+  <rect x="20" y="14" width="130" height="50" rx="10" class="d-sis"/><text x="85" y="36" text-anchor="middle" class="t t-b">BSS</text><text x="85" y="54" text-anchor="middle" class="t t-s">el negocio</text>
+  <rect x="190" y="14" width="140" height="50" rx="10" class="c-apl"/><text x="260" y="36" text-anchor="middle" class="t t-b">API</text><text x="260" y="54" text-anchor="middle" class="t t-s">servicio de órdenes</text>
+  <rect x="370" y="14" width="130" height="50" rx="10" class="caja"/><text x="435" y="36" text-anchor="middle" class="t t-b">Base</text><text x="435" y="54" text-anchor="middle" class="t t-s">ficha, órdenes, cola</text>
+  <rect x="540" y="14" width="130" height="50" rx="10" class="c-apl"/><text x="605" y="36" text-anchor="middle" class="t t-b">Trabajador</text><text x="605" y="54" text-anchor="middle" class="t t-s">manda los CoA</text>
+  <rect x="710" y="14" width="130" height="50" rx="10" class="d-oper"/><text x="775" y="36" text-anchor="middle" class="t t-b">BNG-NORTE-1</text><text x="775" y="54" text-anchor="middle" class="t t-s">UDP 3799</text>
+  <line x1="85" y1="64" x2="85" y2="470" class="vida"/><line x1="260" y1="64" x2="260" y2="470" class="vida"/><line x1="435" y1="64" x2="435" y2="470" class="vida"/>
+  <line x1="605" y1="64" x2="605" y2="470" class="vida"/><line x1="775" y1="64" x2="775" y2="470" class="vida"/>
+
+  <line x1="85" y1="100" x2="258" y2="100" class="ln s-apl" style="stroke-width:2.4" marker-end="url(#a81-fl)"/>
+  <text x="92" y="92" class="t t-s">① POST /ordenes</text>
+  <text x="92" y="116" class="t t-s t-mono">Idempotency-Key</text>
+  <line x1="260" y1="140" x2="433" y2="140" class="ln s-apl" style="stroke-width:2" marker-end="url(#a81-fl)"/>
+  <rect x="270" y="150" width="220" height="64" rx="6" class="caja"/>
+  <text x="280" y="168" class="t t-s t-b">② una sola transacción:</text>
+  <text x="280" y="184" class="t t-s">orden + ficha + auditoría</text>
+  <text x="280" y="200" class="t t-s">+ trabajo en la cola</text>
+  <line x1="258" y1="236" x2="87" y2="236" class="ln s-apl" style="stroke-width:2.4" marker-end="url(#a81-fl)"/>
+  <text x="248" y="228" text-anchor="end" class="t t-s">③ 202 aceptada</text>
+
+  <line x1="20" y1="256" x2="850" y2="256" class="ln ln-d"/>
+
+  <line x1="605" y1="286" x2="437" y2="286" class="ln s-apl" style="stroke-width:1.8" marker-end="url(#a81-fl)"/>
+  <text x="595" y="279" text-anchor="end" class="t t-s">④ toma el trabajo y busca la sesión</text>
+  <line x1="437" y1="306" x2="603" y2="306" class="ln s-apl ln-d" style="stroke-width:1.6" marker-end="url(#a81-fl)"/>
+  <text x="447" y="322" class="t t-s t-mono">plan de la base · BNG · sesión</text>
+  <line x1="605" y1="350" x2="773" y2="350" class="ln s-apl" style="stroke-width:2.4" marker-end="url(#a81-fl)"/>
+  <text x="612" y="342" class="t t-s">⑤ CoA-Request</text>
+  <line x1="773" y1="380" x2="607" y2="380" class="ln s-apl" style="stroke-width:2.4" marker-end="url(#a81-fl)"/>
+  <text x="765" y="372" text-anchor="end" class="t t-s">⑥ CoA-ACK</text>
+  <line x1="605" y1="414" x2="437" y2="414" class="ln s-apl" style="stroke-width:1.6" marker-end="url(#a81-fl)"/>
+  <text x="595" y="407" text-anchor="end" class="t t-s">⑦ orden aplicada</text>
+  <line x1="435" y1="444" x2="87" y2="444" class="ln s-apl ln-d" style="stroke-width:1.6" marker-end="url(#a81-fl)"/>
+  <text x="425" y="437" text-anchor="end" class="t t-s">evento al BSS: aplicada</text>
+
+  <g class="t t-xs t-b">
+    <path d="M880 86v160" class="ln s-apl" style="stroke-width:3"/><text x="890" y="150" class="k-apl">NEGOCIO</text><text x="890" y="164" class="t-m">milisegundos</text>
+    <path d="M880 270v190" class="ln s-red" style="stroke-width:3"/><text x="890" y="350" class="k-red">RED</text><text x="890" y="364" class="t-m">1 s a minutos</text><text x="890" y="378" class="t-m">(reintentos)</text>
+  </g>
+  <text x="430" y="492" text-anchor="middle" class="t t-s t-m">El trabajador manda lo que dice la base cuando le toca, no lo que decía la orden: dos órdenes seguidas terminan en la última verdad.</text>
+</svg></div><figcaption><b>Una orden de punta a punta.</b> Cinco participantes: el BSS, la API del servicio de órdenes, la base, el trabajador y <code>BNG-NORTE-1</code>; el tiempo corre hacia abajo. ① El BSS manda <code>POST /ordenes</code> con su <code>Idempotency-Key</code>. ② En una sola transacción, la API guarda la orden, cambia la ficha, anota la auditoría y encola el trabajo. ③ Responde 202 al BSS: aceptada. ④ El trabajador toma el trabajo y busca la sesión viva del cliente. ⑤ Manda el CoA con el plan que dice la base <b>en ese momento</b>. ⑥ El BNG contesta ACK. ⑦ El trabajador marca la orden como aplicada y el BSS recibe el evento. A la derecha, dos tiempos: el del negocio (pasos ① a ③, milisegundos) y el de la red (④ a ⑦, de un segundo a varios minutos si hay reintentos).</figcaption></figure><div class="prose"><p>Hay un detalle del paso ⑤ que vale la pena repetir: el trabajador <b>no</b> manda lo que decía la orden, sino lo que dice la base cuando le toca mandar. Si llegaron dos órdenes seguidas para el mismo cliente, el primer trabajo ya manda la verdad final, y el segundo manda lo mismo: repetir un CoA que dice el valor final no hace daño.</p></div></section>
+<section><h2>Saber dónde está la sesión</h2><div class="prose"><p>Para mandar el CoA, el trabajador necesita dos datos que la orden no trae: <b>en qué BNG</b> está hoy la sesión del cliente y <b>con qué <code>Acct-Session-Id</code></b>. La respuesta parece obvia (<code>BNG-NORTE-1</code>, el BNG de Las Acacias) y casi siempre lo es. El problema es el «casi».</p><p><code>BNG-NORTE-1</code> y <code>BNG-NORTE-2</code> trabajan en espejo: si el principal falla o entra en mantenimiento, las sesiones se abren en el respaldo (curso <a href="https://aaramirez.github.io/bng/temario.html" target="_blank" rel="noopener">BNG</a>). Un servicio que manda los CoA de Las Acacias siempre al principal funciona perfecto hasta el día de la falla, que es justo el día en que más órdenes pendientes hay. Esa tarde, cada CoA vuelve con un NAK 503, el servicio concluye que los clientes no están conectados y da las órdenes por cumplidas. Las sesiones siguen vivas en el respaldo, con lo viejo.</p><p>La fuente correcta es la <b>tabla de sesiones vivas</b>, que se arma con la contabilidad: cada Accounting Start agrega una sesión con su BNG y su identificador, cada Interim-Update confirma que sigue viva y cada Stop la cierra. El capítulo <a href="09-contabilidad-y-registros.html">Contabilidad y registros</a> la construye y explica qué hacer con las sesiones fantasma, las que se quedaron «vivas» porque su Stop nunca llegó. En el proyecto, el servicio la consulta en <code>GET /sesiones?cliente=48211</code>.</p><p>Con la tabla, el trabajador tiene tres casos:</p><ul><li><b>Una sesión viva.</b> Manda el CoA a ese BNG con ese identificador.</li><li><b>Ninguna sesión.</b> No hay nada que empujar: la casa está desconectada, y cuando vuelva recibirá lo nuevo en su Access-Request, porque la base ya cambió. El trabajo termina como <code>sin-sesion</code>, que no es un error.</li><li><b>Una sesión que el BNG ya no tiene.</b> El CoA vuelve con 503. La tabla tenía una fantasma: se marca como tal (cerrada sin Stop) y el trabajo termina igual que en el caso anterior.</li></ul></div><figure class="fig fig-arquitectura" id="08-diagrama-2"><div class="lienzo"><svg viewBox="0 0 920 430" style="min-width:760px" role="img" aria-label="De dónde sabe el servicio de órdenes dónde está cada cliente. BNG-NORTE-1 y BNG-NORTE-2 mandan su contabilidad, Start, Interim-Update y Stop, a radius-1 y radius-2; de ahí sale la tabla de sesiones vivas con cliente, BNG, Acct-Session-Id y último aviso; el servicio de órdenes la consulta antes de cada CoA. El atajo de suponer que Las Acacias siempre está en BNG-NORTE-1 aparece tachado: cuando falla el principal, las sesiones de Elena y Carmen están en BNG-NORTE-2 y solo la tabla lo sabe">
+  <defs>
+    <marker id="a82-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+    <marker id="a82-flm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--muted)"/></marker>
+  </defs>
+  <rect x="10" y="10" width="900" height="110" rx="10" class="d-sis" style="opacity:.3"/>
+  <rect x="10" y="130" width="900" height="130" rx="10" class="d-oper" style="opacity:.15"/>
+  <rect x="10" y="270" width="900" height="150" rx="10" class="d-oper" style="opacity:.3"/>
+  <text x="24" y="30" class="t t-xs t-b k-sis">SISTEMAS</text><text x="24" y="150" class="t t-xs t-b k-oper">RADIUS</text><text x="24" y="290" class="t t-xs t-b k-oper">CENTRAL NORTE</text>
+
+  <rect x="80" y="40" width="200" height="56" rx="10" class="c-apl"/><text x="180" y="64" text-anchor="middle" class="t t-b">Servicio de órdenes</text><text x="180" y="82" text-anchor="middle" class="t t-s">antes de cada CoA</text>
+  <rect x="420" y="30" width="460" height="82" rx="8" class="caja"/>
+  <text x="434" y="50" class="t t-s t-b">Tabla de sesiones vivas</text>
+  <text x="434" y="70" class="t t-s t-mono">48211  BNG-NORTE-2  N2-000012  hace 4 min</text>
+  <text x="434" y="88" class="t t-s t-mono">48214  BNG-NORTE-2  N2-000015  hace 9 min</text>
+  <text x="434" y="104" class="t t-s t-mono t-m">48052  BNG-NORTE-1  N1-000143  hace 2 min</text>
+  <line x1="282" y1="68" x2="416" y2="68" class="ln s-apl" style="stroke-width:2" marker-end="url(#a82-fl)"/>
+  <text x="290" y="60" class="t t-s k-apl">consulta</text>
+
+  <rect x="250" y="168" width="160" height="50" rx="10" class="c-red"/><text x="330" y="198" text-anchor="middle" class="t t-b">radius-1</text>
+  <rect x="510" y="168" width="160" height="50" rx="10" class="c-red"/><text x="590" y="198" text-anchor="middle" class="t t-b">radius-2</text>
+  <line x1="410" y1="180" x2="560" y2="116" class="ln ln-d" marker-end="url(#a82-flm)"/>
+  <line x1="590" y1="168" x2="640" y2="116" class="ln ln-d" marker-end="url(#a82-flm)"/>
+  <text x="680" y="150" class="t t-s t-m">la contabilidad arma la tabla</text>
+
+  <rect x="200" y="310" width="200" height="56" rx="10" class="d-oper"/><text x="300" y="334" text-anchor="middle" class="t t-b">BNG-NORTE-1</text><text x="300" y="352" text-anchor="middle" class="t t-s k-sis t-b">en mantenimiento</text>
+  <rect x="560" y="310" width="200" height="56" rx="10" class="d-oper"/><text x="660" y="334" text-anchor="middle" class="t t-b">BNG-NORTE-2</text><text x="660" y="352" text-anchor="middle" class="t t-s">tiene hoy a Elena y Carmen</text>
+  <line x1="300" y1="310" x2="320" y2="220" class="ln s-red" style="stroke-width:1.6" marker-end="url(#a82-flm)"/>
+  <line x1="660" y1="310" x2="600" y2="220" class="ln s-red" style="stroke-width:1.6" marker-end="url(#a82-flm)"/>
+  <text x="680" y="270" class="t t-s">Start · Interim · Stop</text>
+
+  <path d="M140 98 C120 220 150 300 196 330" class="ln ln-d" marker-end="url(#a82-flm)"/>
+  <line x1="110" y1="210" x2="170" y2="250" class="ln s-apl" style="stroke-width:3"/><line x1="170" y1="210" x2="110" y2="250" class="ln s-apl" style="stroke-width:3"/>
+  <text x="30" y="400" class="t t-s">El atajo tachado: «Las Acacias siempre está en BNG-NORTE-1». El día de la falla, cada CoA vuelve con 503 y las sesiones siguen con lo viejo.</text>
+</svg></div><figcaption><b>De dónde sabe el servicio dónde está cada cliente.</b> Abajo, <code>BNG-NORTE-1</code> y <code>BNG-NORTE-2</code> mandan su contabilidad a <code>radius-1</code> y <code>radius-2</code>, y de ahí sale la tabla de sesiones vivas: cliente, BNG, <code>Acct-Session-Id</code> y último aviso. Arriba, el servicio de órdenes la consulta antes de cada CoA. La flecha tachada es el atajo que no conviene: suponer que Las Acacias siempre está en <code>BNG-NORTE-1</code>. Con el principal en mantenimiento, Elena y Carmen están en <code>BNG-NORTE-2</code>, y solo la tabla lo sabe.</figcaption></figure></section>
+<section><h2>Colas, idempotencia y reintentos: la misma orden dos veces es una sola orden</h2><div class="prose"><p>El BSS es un sistema como cualquier otro: a veces manda un pedido, no recibe la respuesta a tiempo (porque la red tardó, porque el servicio estaba reiniciando) y lo vuelve a mandar. Desde el servicio, eso llega como dos órdenes iguales. Si las cumple las dos, en el mejor caso hay dos registros y dos CoA; en el peor, dos cargos de reconexión en la factura del cliente.</p><h3>La clave de idempotencia</h3><p>La solución es la del cocinero: un número de comanda. El BSS manda cada orden con un encabezado <b><code>Idempotency-Key</code></b>, una clave única que inventa él (por ejemplo, <code>bss-OS-80455</code>) y que repite tal cual si reintenta. El servicio guarda la clave junto con la orden y la respuesta, y antes de hacer nada se fija:</p><ul><li><b>Clave nueva</b>: procesa la orden normalmente y responde 202.</li><li><b>Clave conocida, mismo cuerpo</b>: no hace nada nuevo. Responde <b>exactamente la misma respuesta</b> que la primera vez, con un 200 y el encabezado <code>Idempotent-Replayed: true</code>. Para el BSS, la orden se cumplió una vez.</li><li><b>Clave conocida, cuerpo distinto</b>: es un error del BSS, que reutilizó una clave para otra cosa. Responde 422 y no hace nada.</li></ul><p>Hay un detalle de concurrencia: si las dos copias llegan <b>al mismo tiempo</b>, las dos podrían mirar la tabla, no encontrar la clave y procesarse las dos. El servicio del proyecto lo evita abriendo la transacción con un bloqueo de escritura (<code>BEGIN IMMEDIATE</code> en SQLite) antes de buscar la clave: la segunda copia espera a que la primera termine, y cuando busca, ya la encuentra.</p><h3>La orden atrasada</h3><p>La clave resuelve los duplicados, pero no el desorden. Imagina el caso que más le cuesta al centro de atención: el BSS emite el corte de Marcos Ibáñez a las 20:55, pero ese mensaje se demora en alguna cola de integración. A las 21:10, Marcos paga desde el celular y el BSS emite la reconexión, que llega primero. A las 21:12 llega, por fin, el corte de las 20:55. Si el servicio lo cumple, Marcos queda suspendido después de haber pagado.</p><p>Para eso está el campo <code>emitida</code>: la hora en que el BSS tomó la decisión, no la hora en que llegó. El servicio guarda la fecha de emisión de cada orden aplicada y rechaza con un <b>409</b> cualquier orden de ese cliente emitida <b>antes</b> que la última que ya aplicó. El corte de las 20:55, que llega después de la reconexión de las 21:10, se rechaza con el motivo escrito: «orden atrasada».</p><h3>La cola y los reintentos</h3><p>Mientras tanto, del lado de la red, la <b>cola</b> (<i>queue</i>) desacopla los dos ritmos. Cada orden aceptada deja un trabajo; el trabajador los toma de a uno, manda el CoA y anota el resultado, con las reglas del capítulo 7: ACK, hecho; 503, sin sesión; 401, plan B; 407, plan B solo si el perfil está en la configuración del BNG y, si no, alarma a red (el trabajo queda muerto); 506 o silencio, reintentar más tarde con esperas de 2, 4, 8 y 16 segundos; al quinto fracaso, el trabajo queda <b>muerto</b> y aparece en <code>GET /cola?estado=muerto</code> para que lo mire alguien. Que un trabajo muera no deja al cliente en un estado inconsistente: la base ya tiene lo correcto, y la reconciliación lo va a encontrar.</p></div><figure class="fig fig-esquema" id="08-diagrama-3"><div class="lienzo"><svg viewBox="0 0 960 400" style="min-width:780px" role="img" aria-label="Tres filtros antes de cumplir una orden. Primero la Idempotency-Key: si ya la conoce con el mismo cuerpo, devuelve la misma respuesta con 200; si con otro cuerpo, 422. Segundo, la fecha de emisión: si es anterior a la última orden aplicada del cliente, 409 orden atrasada. Tercero, la máquina de estados: si la transición no existe, 409. Lo que pasa los tres entra a la transacción con la orden, la ficha, la auditoría y el trabajo en la cola, y recibe 202. A la derecha, la cola con el trabajador que reintenta con esperas de 2, 4, 8 y 16 segundos">
+  <defs>
+    <marker id="a83-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+    <marker id="a83-flm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--muted)"/></marker>
+  </defs>
+  <rect x="10" y="120" width="110" height="60" rx="10" class="d-sis"/><text x="65" y="146" text-anchor="middle" class="t t-b">Orden</text><text x="65" y="164" text-anchor="middle" class="t t-s">del BSS</text>
+  <line x1="120" y1="150" x2="146" y2="150" class="ln s-apl" style="stroke-width:2" marker-end="url(#a83-fl)"/>
+
+  <rect x="150" y="100" width="160" height="100" rx="10" class="c-apl"/>
+  <text x="230" y="124" text-anchor="middle" class="t t-b">1 · ¿clave nueva?</text>
+  <text x="230" y="144" text-anchor="middle" class="t t-s t-mono">Idempotency-Key</text>
+  <text x="230" y="168" text-anchor="middle" class="t t-s">la busca con un</text>
+  <text x="230" y="184" text-anchor="middle" class="t t-s">bloqueo de escritura</text>
+  <line x1="310" y1="150" x2="336" y2="150" class="ln s-apl" style="stroke-width:2" marker-end="url(#a83-fl)"/>
+  <line x1="230" y1="200" x2="230" y2="236" class="ln" marker-end="url(#a83-flm)"/>
+  <rect x="146" y="240" width="186" height="70" rx="8" class="caja"/>
+  <text x="160" y="260" class="t t-s"><tspan class="t-b">200</tspan> misma clave y cuerpo:</text>
+  <text x="160" y="276" class="t t-s">la respuesta de antes</text>
+  <text x="156" y="298" class="t t-s"><tspan class="t-b">422</tspan> misma clave, otro cuerpo</text>
+
+  <rect x="340" y="100" width="160" height="100" rx="10" class="c-apl"/>
+  <text x="420" y="124" text-anchor="middle" class="t t-b">2 · ¿está al día?</text>
+  <text x="420" y="144" text-anchor="middle" class="t t-s t-mono">emitida</text>
+  <text x="420" y="168" text-anchor="middle" class="t t-s">contra la última orden</text>
+  <text x="420" y="184" text-anchor="middle" class="t t-s">aplicada del cliente</text>
+  <line x1="500" y1="150" x2="526" y2="150" class="ln s-apl" style="stroke-width:2" marker-end="url(#a83-fl)"/>
+  <line x1="420" y1="200" x2="420" y2="236" class="ln" marker-end="url(#a83-flm)"/>
+  <rect x="340" y="240" width="160" height="50" rx="8" class="caja"/>
+  <text x="350" y="260" class="t t-s"><tspan class="t-b">409</tspan> orden atrasada:</text>
+  <text x="350" y="278" class="t t-s">se rechaza y se audita</text>
+
+  <rect x="530" y="100" width="160" height="100" rx="10" class="c-apl"/>
+  <text x="610" y="124" text-anchor="middle" class="t t-b">3 · ¿transición?</text>
+  <text x="610" y="144" text-anchor="middle" class="t t-s t-mono">estados.py</text>
+  <text x="610" y="168" text-anchor="middle" class="t t-s">mora, pago, baja…</text>
+  <text x="610" y="184" text-anchor="middle" class="t t-s">desde el estado actual</text>
+  <line x1="610" y1="200" x2="610" y2="236" class="ln" marker-end="url(#a83-flm)"/>
+  <rect x="530" y="240" width="160" height="50" rx="8" class="caja"/>
+  <text x="540" y="260" class="t t-s"><tspan class="t-b">409</tspan> la transición</text>
+  <text x="540" y="278" class="t t-s">no existe</text>
+
+  <line x1="690" y1="150" x2="716" y2="150" class="ln s-apl" style="stroke-width:2" marker-end="url(#a83-fl)"/>
+  <rect x="720" y="40" width="220" height="140" rx="10" class="c-enl"/>
+  <text x="830" y="64" text-anchor="middle" class="t t-b">202 · una transacción</text>
+  <text x="736" y="90" class="t t-s">· guarda la orden y la clave</text>
+  <text x="736" y="110" class="t t-s">· cambia la ficha</text>
+  <text x="736" y="130" class="t t-s">· anota la auditoría</text>
+  <text x="736" y="150" class="t t-s">· deja el trabajo en la cola</text>
+  <line x1="830" y1="180" x2="830" y2="216" class="ln s-apl" style="stroke-width:2" marker-end="url(#a83-fl)"/>
+  <rect x="720" y="220" width="220" height="110" rx="10" class="caja"/>
+  <text x="830" y="244" text-anchor="middle" class="t t-b">Cola y trabajador</text>
+  <text x="736" y="268" class="t t-s">CoA; si 506 o silencio, espera</text>
+  <text x="736" y="286" class="t t-s">2, 4, 8, 16 s y reintenta</text>
+  <text x="736" y="310" class="t t-s">5 fracasos: trabajo muerto</text>
+  <text x="480" y="372" text-anchor="middle" class="t t-s t-m">Lo que no pasa un filtro se rechaza enseguida, con su código y su motivo; nada llega a la base ni a la red.</text>
+</svg></div><figcaption><b>Tres filtros antes de cocinar.</b> Una orden entra por la izquierda y pasa por tres compuertas en fila. La primera mira la <code>Idempotency-Key</code>: si ya la conoce con el mismo cuerpo, devuelve la misma respuesta de antes (200, repetida) y no sigue; si la conoce con otro cuerpo, 422. La segunda mira la fecha de emisión: si es anterior a la última orden aplicada de ese cliente, 409, orden atrasada. La tercera es la máquina de estados del capítulo 5: si la transición no existe, 409. Lo que pasa las tres entra a la transacción (orden, ficha, auditoría y trabajo en la cola) y recibe un 202. A la derecha, la cola con el trabajador, que reintenta con esperas de 2, 4, 8 y 16 segundos.</figcaption></figure><div class="prose"><p>Ahora, la mañana después del cierre de mes.</p></div><div class="lab" id="08-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Pagó dos veces</h3></div><p class="hint">El corte de Marcos se emitió a las 20:55, pero se demora; a las 21:10 paga y el BSS manda la reconexión dos veces, porque no recibió la primera respuesta a tiempo; a las 21:12 llega el corte atrasado. Activa o desactiva la clave de idempotencia y el control de la fecha de emisión, avanza evento por evento y mira cómo queda Marcos, cuántas órdenes se registran y cuántos CoA salen.</p><style>
+[id="08-lab-2"] .a8b-ctl{display:flex;flex-wrap:wrap;gap:8px 18px;font:500 .86rem var(--f-display)}
+[id="08-lab-2"] .a8b-ctl label{display:flex;align-items:center;gap:6px}
+[id="08-lab-2"] .a8b-linea{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+@media (max-width:700px){[id="08-lab-2"] .a8b-linea{grid-template-columns:repeat(2,minmax(0,1fr))}}
+[id="08-lab-2"] .a8b-ev{border:1.5px solid var(--line);border-radius:10px;padding:8px;background:var(--paper);font:500 .8rem var(--f-display);min-width:0}
+[id="08-lab-2"] .a8b-ev b{display:block;font:700 .84rem var(--f-mono);margin-bottom:2px}
+[id="08-lab-2"] .a8b-ev .r{display:block;margin-top:6px;font:600 .76rem var(--f-mono)}
+[id="08-lab-2"] .a8b-ev.act{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+[id="08-lab-2"] .a8b-ev.pend{opacity:.5}
+[id="08-lab-2"] .r.ok{color:var(--good)} [id="08-lab-2"] .r.no{color:var(--warm)} [id="08-lab-2"] .r.rep{color:var(--accent)}
+[id="08-lab-2"] .a8b-est{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+@media (max-width:700px){[id="08-lab-2"] .a8b-est{grid-template-columns:repeat(2,minmax(0,1fr))}}
+[id="08-lab-2"] .a8b-est div{background:var(--paper);border-radius:8px;padding:8px;font:500 .78rem var(--f-display);color:var(--muted)}
+[id="08-lab-2"] .a8b-est b{display:block;font:700 1rem var(--f-mono);color:var(--ink)}
+[id="08-lab-2"] .a8b-est b.mal{color:var(--warm)} [id="08-lab-2"] .a8b-est b.bien{color:var(--good)}
+</style>
+<div class="a8b-ctl">
+  <label><input type="checkbox" id="a8b-idem" checked> Clave de idempotencia (<code>Idempotency-Key</code>)</label>
+  <label><input type="checkbox" id="a8b-fecha" checked> Rechazar órdenes atrasadas (fecha de emisión)</label>
+</div>
+<div class="btns">
+  <button type="button" id="a8b-sig" class="primary">Siguiente evento ▶</button>
+  <button type="button" id="a8b-todo">Todos los eventos</button>
+  <button type="button" id="a8b-reset">Empezar de nuevo</button>
+</div>
+<div class="a8b-linea" id="a8b-linea"></div>
+<div class="a8b-est" id="a8b-est"></div>
+<div class="readout texto" id="a8b-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Manda órdenes al servicio, repetidas y atrasadas</h3></div><p>Vas a levantar el servidor RADIUS, <code>BNG-NORTE-1</code> simulado y el servicio de órdenes del proyecto <code>politicas-bng-ejemplo</code>, y a mandarle órdenes como lo haría el BSS. Necesitas el proyecto instalado como dice su <code>README.md</code>, la base recién creada con <code>python -m radius_servidor init --borrar</code> y cuatro terminales en su carpeta, con el entorno activado. Todo corre en <code>127.0.0.1</code>. En las tres primeras, un servicio por terminal:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m radius_servidor --auth 1812 --acct 1813</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m bng_simulado --nombre BNG-NORTE-1 --marca X --secreto secreto-norte-1 --coa 3799 --netconf 8302</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>uvicorn servicio_ordenes.api:app --port 8000</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En la cuarta, cuando el BNG haya conectado las casas, manda el cambio de plan de Elena, repítelo, mira cómo quedó su sesión y prueba una orden atrasada para Marcos (cliente 48037):</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>Invoke-WebRequest -UseBasicParsing -Method Post -Uri http://127.0.0.1:8000/ordenes -Headers @{"Idempotency-Key"="bss-OS-80455"} -ContentType "application/json" -Body '{"orden":"OS-80455","tipo":"cambiar-plan","cliente":48211,"plan":"PLAN-500"}' | Select-Object StatusCode, Content</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>Invoke-WebRequest -UseBasicParsing -Method Post -Uri http://127.0.0.1:8000/ordenes -Headers @{"Idempotency-Key"="bss-OS-80455"} -ContentType "application/json" -Body '{"orden":"OS-80455","tipo":"cambiar-plan","cliente":48211,"plan":"PLAN-500"}' | Select-Object StatusCode, Content</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m bng_simulado.control sesion 48211</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>Invoke-WebRequest -UseBasicParsing -Method Post -Uri http://127.0.0.1:8000/ordenes -Headers @{"Idempotency-Key"="bss-pago-7781"} -ContentType "application/json" -Body '{"orden":"OS-81001","tipo":"reconectar","cliente":48037,"emitida":"2026-11-30T21:10:00"}' | Select-Object StatusCode, Content</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>Invoke-WebRequest -UseBasicParsing -Method Post -Uri http://127.0.0.1:8000/ordenes -Headers @{"Idempotency-Key"="bss-mora-5523"} -ContentType "application/json" -Body '{"orden":"OS-81000","tipo":"cortar","cliente":48037,"emitida":"2026-11-30T20:55:00"}' | Select-Object StatusCode, Content</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -s -i -X POST http://127.0.0.1:8000/ordenes -H "Idempotency-Key: bss-OS-80455" -H "Content-Type: application/json" -d '{"orden":"OS-80455","tipo":"cambiar-plan","cliente":48211,"plan":"PLAN-500"}'</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s -i -X POST http://127.0.0.1:8000/ordenes -H "Idempotency-Key: bss-OS-80455" -H "Content-Type: application/json" -d '{"orden":"OS-80455","tipo":"cambiar-plan","cliente":48211,"plan":"PLAN-500"}'</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m bng_simulado.control sesion 48211</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s -i -X POST http://127.0.0.1:8000/ordenes -H "Idempotency-Key: bss-pago-7781" -H "Content-Type: application/json" -d '{"orden":"OS-81001","tipo":"reconectar","cliente":48037,"emitida":"2026-11-30T21:10:00"}'</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s -i -X POST http://127.0.0.1:8000/ordenes -H "Idempotency-Key: bss-mora-5523" -H "Content-Type: application/json" -d '{"orden":"OS-81000","tipo":"cortar","cliente":48037,"emitida":"2026-11-30T20:55:00"}'</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Compara las dos primeras respuestas: el código y el contenido. En macOS y Linux, busca también el encabezado <code>idempotent-replayed</code>.</span></li><li><span>Mira la terminal del servicio: ¿cuántas veces dice que encoló un trabajo y cuántas que la orden era repetida?</span></li><li><span>Mira la sesión de Elena en el BNG: la política y el <code>Acct-Session-Id</code>.</span></li><li><span>Mira las dos órdenes de Marcos: la reconexión de las 21:10 y el corte de las 20:55, que llega después.</span></li><li><span>Abre <code>http://127.0.0.1:8000/docs</code> en el navegador: es la documentación interactiva que FastAPI arma sola con el contrato. La sección del capítulo 8 del <code>README.md</code> del proyecto propone más casos; las soluciones están en <code>soluciones/cap08/</code>.</span></li></ol><p><b>Qué observar:</b> la primera orden responde 202 y la segunda 200, con el mismo contenido: el servicio la reconoció por la clave y no hizo nada nuevo (en macOS y Linux aparece <code>idempotent-replayed: true</code>). La sesión de Elena pasó a <code>PLAN-500</code> sin cambiar de identificador. La reconexión de Marcos se acepta y, como estaba suspendido, sale un CoA que lo saca del portal. El corte de las 20:55 se rechaza con un 409, «orden atrasada»: en PowerShell aparece como un error rojo con ese detalle. Si la reconexión hubiera llegado antes de que Marcos estuviera suspendido, el evento <code>pago</code> desde <code>activo</code> no habría cambiado nada.</p></div></section>
+<section><h2>Corte con portal, reconexión al pagar y cambio de plan de 200 a 500 Mbps</h2><div class="prose"><p>Con las piezas anteriores, las tres órdenes de todos los días se escriben casi igual. Lo que cambia es el evento de la máquina de estados y qué recibe la sesión:</p><div class="tbl"><table><thead><tr><th>Orden</th><th>Evento</th><th>En la base</th><th>Lo que recibe la sesión (marca X)</th></tr></thead><tbody><tr><td><code>cortar</code></td><td><code>mora</code></td><td><code>activo</code> → <code>suspendido</code></td><td>CoA con <code>X-Perfil-Servicio = "SUSPENDIDO"</code> y <code>X-Redireccion-Portal</code> con el portal de pago</td></tr><tr><td><code>reconectar</code></td><td><code>pago</code></td><td><code>suspendido</code> → <code>activo</code></td><td>CoA con <code>X-Perfil-Servicio</code> igual a su plan, sin portal</td></tr><tr><td><code>cambiar-plan</code></td><td>(ninguno)</td><td>el plan cambia; el estado no</td><td>CoA con el plan nuevo, por ejemplo <code>PLAN-500</code></td></tr><tr><td><code>baja</code></td><td><code>baja</code></td><td>cualquiera → <code>baja</code></td><td>Disconnect: la sesión se cierra y el próximo Access-Request recibe un Reject</td></tr></tbody></table></div><p><b>El corte con portal.</b> La casa conserva la sesión y la dirección: pasa a <code>SUSPENDIDO</code>, con 1 Mbps y el jardín amurallado del curso <a href="https://aaramirez.github.io/bng/06-cambiar-en-caliente.html" target="_blank" rel="noopener">BNG</a>. El CoA lleva dos atributos, la política y el portal, y la marca X aplica los dos o ninguno.</p><p><b>La reconexión al pagar.</b> Es la orden más sensible: el cliente pagó y está mirando la pantalla. Lo que más tarda suele ser el canal de pago (capítulo <a href="https://aaramirez.github.io/telco/44-corte-y-reconexion.html" target="_blank" rel="noopener">Corte y reconexión</a> de Cómo funciona un telco), pero el servicio puede hacer su parte: atender las reconexiones antes que los cortes en la cola.</p><p><b>El cambio de plan de 200 a 500 Mbps.</b> Es la orden <code>OS-80455</code> de Elena. El techo de la línea en la OLT también sube; esa parte es del gestor de OLT (curso <a href="https://aaramirez.github.io/gestores-de-olt/temario.html" target="_blank" rel="noopener">Gestores de OLT</a>), y el servicio de órdenes, o un orquestador por encima, coordina las dos.</p></div><figure class="fig fig-flujo" id="08-diagrama-4"><div class="lienzo"><svg viewBox="0 0 960 520" style="min-width:780px" role="img" aria-label="Corte y reconexión de la casa 37 de Marcos Ibáñez. Corte: el BSS manda cortar con su clave y su fecha de emisión; el servicio pasa la ficha de activo a suspendido y responde 202; el trabajador manda un CoA con SUSPENDIDO y el portal; el BNG contesta ACK y Marcos ve el portal. Reconexión: Marcos paga y el BSS manda reconectar; la ficha vuelve a activo; CoA con PLAN-500; ACK y Marcos navega. En gris, una copia repetida de la reconexión con la misma clave, que recibe la misma respuesta sin un segundo CoA">
+  <defs>
+    <marker id="a84-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+    <marker id="a84-flm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--muted)"/></marker>
+  </defs>
+  <rect x="30" y="14" width="140" height="50" rx="10" class="d-sis"/><text x="100" y="44" text-anchor="middle" class="t t-b">BSS</text>
+  <rect x="250" y="14" width="180" height="50" rx="10" class="c-apl"/><text x="340" y="36" text-anchor="middle" class="t t-b">Servicio de órdenes</text><text x="340" y="54" text-anchor="middle" class="t t-s">API, base y trabajador</text>
+  <rect x="510" y="14" width="160" height="50" rx="10" class="d-oper"/><text x="590" y="44" text-anchor="middle" class="t t-b">BNG-NORTE-1</text>
+  <rect x="740" y="14" width="160" height="50" rx="10" class="d-casa"/><text x="820" y="36" text-anchor="middle" class="t t-b">Casa 37</text><text x="820" y="54" text-anchor="middle" class="t t-s">Marcos Ibáñez</text>
+  <line x1="100" y1="64" x2="100" y2="500" class="vida"/><line x1="340" y1="64" x2="340" y2="500" class="vida"/>
+  <line x1="590" y1="64" x2="590" y2="500" class="vida"/><line x1="820" y1="64" x2="820" y2="500" class="vida"/>
+
+  <text x="20" y="92" class="t t-xs t-b k-sis">CORTE</text>
+  <line x1="100" y1="110" x2="338" y2="110" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a84-fl)"/>
+  <text x="108" y="102" class="t t-s">① cortar · clave · emitida</text>
+  <rect x="350" y="122" width="200" height="26" rx="6" class="caja"/><text x="360" y="140" class="t t-s">② activo → suspendido · 202</text>
+  <line x1="340" y1="172" x2="588" y2="172" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a84-fl)"/>
+  <text x="348" y="164" class="t t-s">③ CoA · SUSPENDIDO + portal de pago</text>
+  <line x1="588" y1="200" x2="342" y2="200" class="ln s-apl" style="stroke-width:2" marker-end="url(#a84-fl)"/>
+  <text x="580" y="192" text-anchor="end" class="t t-s">④ CoA-ACK</text>
+  <rect x="600" y="210" width="210" height="26" rx="6" class="d-sis"/><text x="610" y="228" class="t t-s">abre una página: ve el portal</text>
+
+  <line x1="20" y1="254" x2="910" y2="254" class="ln ln-d"/>
+  <text x="20" y="278" class="t t-xs t-b k-enl">RECONEXIÓN</text>
+  <line x1="818" y1="296" x2="102" y2="296" class="ln ln-d" style="stroke-width:1.4" marker-end="url(#a84-flm)"/>
+  <text x="810" y="290" text-anchor="end" class="t t-s t-m">paga en el portal (llega al BSS)</text>
+  <line x1="100" y1="330" x2="338" y2="330" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a84-fl)"/>
+  <text x="108" y="322" class="t t-s">⑤ reconectar · clave bss-pago-7781</text>
+  <rect x="350" y="342" width="200" height="26" rx="6" class="caja"/><text x="360" y="360" class="t t-s">⑥ suspendido → activo · 202</text>
+  <line x1="340" y1="392" x2="588" y2="392" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a84-fl)"/>
+  <text x="348" y="384" class="t t-s">⑦ CoA · PLAN-500, sin portal</text>
+  <line x1="588" y1="420" x2="342" y2="420" class="ln s-apl" style="stroke-width:2" marker-end="url(#a84-fl)"/>
+  <text x="580" y="412" text-anchor="end" class="t t-s">⑧ CoA-ACK</text>
+  <rect x="600" y="430" width="210" height="26" rx="6" class="c-enl"/><text x="610" y="448" class="t t-s">navega con PLAN-500</text>
+
+  <g class="apagado">
+    <line x1="100" y1="476" x2="338" y2="476" class="ln" style="stroke-width:1.8" marker-end="url(#a84-flm)"/>
+    <text x="108" y="470" class="t t-s">⑤ otra vez, misma clave</text>
+    <line x1="338" y1="494" x2="102" y2="494" class="ln" style="stroke-width:1.6" marker-end="url(#a84-flm)"/>
+    <text x="330" y="510" text-anchor="end" class="t t-s">200 · la misma respuesta, sin CoA</text>
+  </g>
+</svg></div><figcaption><b>Corte y reconexión de la casa 37.</b> Cuatro participantes: el BSS, el servicio de órdenes, <code>BNG-NORTE-1</code> y la casa de Marcos; el tiempo corre hacia abajo. Arriba, el corte: ① el BSS manda <code>cortar</code> con su clave y su fecha de emisión; ② el servicio pasa la ficha de <code>activo</code> a <code>suspendido</code> y responde 202; ③ el trabajador manda el CoA con <code>SUSPENDIDO</code> y el portal; ④ ACK: Marcos ve el portal al abrir una página. Abajo, la reconexión: ⑤ Marcos paga y el BSS manda <code>reconectar</code>; ⑥ la ficha vuelve a <code>activo</code>; ⑦ CoA con <code>PLAN-500</code>; ⑧ ACK: navega. En gris, una copia repetida de ⑤ con la misma clave, que recibe la misma respuesta sin generar un segundo CoA.</figcaption></figure></section>
+<section><h2>Prepago: tiempos, cuotas y la sesión que vence sola</h2><div class="prose"><p>En el <b>prepago</b> (<i>prepaid</i>), el cliente paga por adelantado un tiempo o un volumen, y el servicio vence solo cuando se acaba. El curso <a href="https://aaramirez.github.io/bng/06-cambiar-en-caliente.html" target="_blank" rel="noopener">BNG</a> muestra las dos formas de hacerlo desde la red; para el servicio de órdenes, cada una cambia qué guarda la base y qué hace una recarga.</p><p><b>Por tiempo.</b> La ficha guarda <b>la fecha y hora de vencimiento</b>, no los segundos que quedan. En cada Access-Request, el servidor RADIUS calcula los segundos que faltan y los manda en <code>Session-Timeout</code>: cuando se cumplen, el BNG cierra la sesión, la casa vuelve a entrar y RADIUS, que ve la fecha vencida, contesta según el estado nuevo (en Fibra Ejemplo, el portal). Es el mismo mecanismo que el estado <code>en-prueba</code> del capítulo <a href="05-el-modelo-del-suscriptor.html">El modelo de datos del suscriptor</a>: el servidor del proyecto manda <code>Session-Timeout</code> con lo que falta para el fin de la prueba. La ventaja es que el vencimiento ocurre aunque el servicio de órdenes esté caído. Una <b>recarga</b> es una orden más: corre la fecha hacia adelante en la base y manda un CoA con el <code>Session-Timeout</code> nuevo, que la marca X sabe cambiar en caliente.</p><p><b>Por volumen.</b> El cliente compra, por ejemplo, 50 GB. Algunas marcas aceptan un tope de octetos por sesión en un atributo propio (la marca X del proyecto tiene <code>X-Tope-Sesion-Octetos</code>); otras, como la marca Y, no, y hay que contar desde afuera con la contabilidad: cuando el consumo acumulado llega al tope, el servicio manda el CoA de suspensión. Contar desde afuera tiene un retraso de hasta un intervalo de contabilidad (15 minutos en Fibra Ejemplo), así que el cliente puede pasarse un poco. Es una decisión comercial más que técnica: cuánto exceso se tolera a cambio de no depender de una función de la marca.</p><p>En los dos casos, una regla sale del capítulo 7: el CoA de recarga dice el <b>valor final</b> («vence el 15 de diciembre a las 23:59», «te quedan 50 GB»), nunca «suma 30 días». Una recarga repetida no puede regalar el doble.</p></div></section>
+<section><h2>La reconciliación nocturna: comparar lo que debería ser con lo que es</h2><div class="prose"><p>Todo lo anterior reduce las fallas, pero no las elimina. Un CoA que murió después de cinco intentos, un BNG que se reinició a mitad de la tanda, alguien de red que cambió una sesión a mano desde la consola, un trabajo que nunca se encoló por un error en el código. Cada uno deja una sesión que no coincide con la base. La <b>reconciliación</b> es la red de seguridad: cada noche, o cada pocas horas, compara <b>lo que debería ser</b> (la base) con <b>lo que es</b> (las sesiones que de verdad tiene cada BNG) y corrige las diferencias.</p><p>El capítulo 5 reconciliaba la base con el BSS. Esta es la otra mitad: la base con la red. En el proyecto, <code>python -m servicio_ordenes reconciliar</code> pide a cada BNG su lista de sesiones y, para cada una, compara su política con la que corresponde según la base:</p><div class="tbl"><table><thead><tr><th>Lo que encuentra</th><th>Qué hace</th></tr></thead><tbody><tr><td>Política distinta de la que dice la base</td><td>Encola un CoA con la política correcta</td></tr><tr><td>Cliente dado de baja con una sesión abierta</td><td>Encola un Disconnect</td></tr><tr><td>Sesión que el BNG tiene y la base no conoce</td><td>Lo informa: alguien tiene que mirarla</td></tr><tr><td>Sesión viva en la tabla que el BNG ya no tiene</td><td>La marca como fantasma</td></tr><tr><td>Un BNG que no responde</td><td>Lo informa y no compara: mejor nada que una comparación a medias</td></tr></tbody></table></div><p>Con <code>--corregir</code>, encola los arreglos, que el trabajador cumple con las mismas reglas de siempre. Sin esa opción, solo informa, que es lo prudente la primera vez que se corre contra una red nueva: una reconciliación con un error puede «corregir» miles de sesiones que estaban bien.</p><p>Hay dos números que conviene mirar cada mañana: <b>cuántas diferencias encontró</b> y <b>de qué tipo</b>. Un día con 3 diferencias es un día normal. Un día con 300 dice que algo se rompió en la cadena, y el tipo dice dónde: si todas son de un BNG, el problema está en ese equipo; si todas son cortes, en la tanda de cobranza.</p></div><figure class="fig fig-flujo" id="08-diagrama-5"><div class="lienzo"><svg viewBox="0 0 960 470" style="min-width:780px" role="img" aria-label="La reconciliación de una noche. El proceso pide a la base la política que corresponde a cada cliente y a BNG-NORTE-1 su lista de sesiones vivas; compara fila por fila: la mayoría coincide y tres no: una casa en mora que sigue navegando con PLAN-200 porque su CoA murió, una reconexión que no llegó y una sesión de un cliente dado de baja; encola dos CoA y un Disconnect, que el trabajador cumple. A la derecha, el informe de la mañana">
+  <defs>
+    <marker id="a85-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+  </defs>
+  <rect x="20" y="14" width="150" height="50" rx="10" class="c-apl"/><text x="95" y="36" text-anchor="middle" class="t t-b">Reconciliación</text><text x="95" y="54" text-anchor="middle" class="t t-s">cada noche</text>
+  <rect x="220" y="14" width="130" height="50" rx="10" class="caja"/><text x="285" y="36" text-anchor="middle" class="t t-b">Base</text><text x="285" y="54" text-anchor="middle" class="t t-s">lo que debería ser</text>
+  <rect x="400" y="14" width="150" height="50" rx="10" class="d-oper"/><text x="475" y="36" text-anchor="middle" class="t t-b">BNG-NORTE-1</text><text x="475" y="54" text-anchor="middle" class="t t-s">lo que es</text>
+  <rect x="600" y="14" width="130" height="50" rx="10" class="c-apl"/><text x="665" y="36" text-anchor="middle" class="t t-b">Cola</text><text x="665" y="54" text-anchor="middle" class="t t-s">y trabajador</text>
+  <line x1="95" y1="64" x2="95" y2="440" class="vida"/><line x1="285" y1="64" x2="285" y2="440" class="vida"/>
+  <line x1="475" y1="64" x2="475" y2="440" class="vida"/><line x1="665" y1="64" x2="665" y2="440" class="vida"/>
+
+  <line x1="95" y1="96" x2="283" y2="96" class="ln s-apl" style="stroke-width:1.8" marker-end="url(#a85-fl)"/>
+  <text x="103" y="89" class="t t-s">① política esperada por cliente</text>
+  <line x1="95" y1="126" x2="473" y2="126" class="ln s-apl" style="stroke-width:1.8" marker-end="url(#a85-fl)"/>
+  <text x="103" y="119" class="t t-s">② GET /sesiones (todas las vivas)</text>
+
+  <rect x="110" y="142" width="530" height="170" rx="8" class="caja"/>
+  <text x="122" y="162" class="t t-s t-b">③ compara fila por fila</text>
+  <text x="122" y="184" class="t t-s t-mono">cliente  base         sesión en el BNG</text>
+  <rect x="118" y="192" width="514" height="22" rx="4" class="c-enl"/>
+  <text x="122" y="207" class="t t-s t-mono">…202 filas que coinciden</text>
+  <rect x="118" y="218" width="514" height="22" rx="4" class="d-sis"/>
+  <text x="122" y="233" class="t t-s t-mono">483xx    SUSPENDIDO   PLAN-200   (su CoA murió)</text>
+  <rect x="118" y="244" width="514" height="22" rx="4" class="d-sis"/>
+  <text x="122" y="259" class="t t-s t-mono">483yy    PLAN-500     SUSPENDIDO (la reconexión no llegó)</text>
+  <rect x="118" y="270" width="514" height="22" rx="4" class="d-sis"/>
+  <text x="122" y="285" class="t t-s t-mono">483zz    baja         PLAN-200   (sesión abierta)</text>
+
+  <line x1="95" y1="340" x2="663" y2="340" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a85-fl)"/>
+  <text x="103" y="333" class="t t-s">④ encola 2 CoA y 1 Disconnect</text>
+  <line x1="665" y1="380" x2="477" y2="380" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a85-fl)"/>
+  <text x="655" y="373" text-anchor="end" class="t t-s">⑤ los cumple con las reglas del capítulo 7</text>
+
+  <rect x="760" y="90" width="185" height="196" rx="10" class="c-apl"/>
+  <text x="772" y="112" class="t t-b">Informe de la mañana</text>
+  <text x="772" y="138" class="t t-s">revisadas: 205</text>
+  <text x="772" y="158" class="t t-s">bien: 202</text>
+  <text x="772" y="178" class="t t-s t-b">diferencias: 3</text>
+  <text x="782" y="198" class="t t-s">· política distinta: 2</text>
+  <text x="782" y="218" class="t t-s">· baja con sesión: 1</text>
+  <text x="772" y="242" class="t t-s">BNG sin respuesta:</text>
+  <text x="772" y="260" class="t t-s">ninguno</text>
+  <text x="480" y="462" text-anchor="middle" class="t t-s t-m">Con 3 diferencias, el día salió normal. Con 300, algo se rompió, y el tipo y el BNG dicen dónde.</text>
+</svg></div><figcaption><b>La reconciliación de una noche.</b> Cuatro participantes: el proceso de reconciliación, la base, <code>BNG-NORTE-1</code> y la cola. ① Pide a la base la política que corresponde a cada cliente. ② Pide al BNG su lista de sesiones vivas. ③ Compara fila por fila: la mayoría coincide (en verde); tres no (en naranja): una casa en mora que sigue navegando con <code>PLAN-200</code> porque su CoA murió, una reconexión que no llegó y una sesión de un cliente dado de baja. ④ Encola dos CoA y un Disconnect. ⑤ El trabajador los cumple al día siguiente con las reglas del capítulo 7. A la derecha, el informe de la mañana: revisadas, bien, diferencias por tipo.</figcaption></figure><div class="prose"><p>Pruébalo con el cierre de mes del principio del capítulo.</p></div><div class="lab" id="08-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Fin de mes en Las Acacias</h3></div><p class="hint">Corta a 40 casas en mora. Elige si el servicio usa cola con reintentos o manda cada CoA una sola vez y lo da por hecho, y mueve cuántos CoA fallan al azar. Mira cuántas casas quedan en el portal, cuántas siguen navegando sin pagar y cuántas no tenían sesión. Después corre la reconciliación nocturna y mira cuántas encuentra y corrige.</p><style>
+[id="08-lab-1"] .a8a-grid{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px;max-width:520px}
+[id="08-lab-1"] .a8a-c{aspect-ratio:1;border-radius:5px;display:grid;place-items:center;font:600 .64rem var(--f-mono);border:1.5px solid var(--line);background:var(--paper);color:var(--muted)}
+[id="08-lab-1"] .a8a-c.portal{background:var(--good-soft);border-color:var(--good);color:var(--good)}
+[id="08-lab-1"] .a8a-c.navega{background:var(--warm-soft);border-color:var(--warm);color:var(--warm)}
+[id="08-lab-1"] .a8a-c.sinses{background:var(--card);border-style:dashed;color:var(--muted)}
+[id="08-lab-1"] .a8a-c.arreglada{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
+[id="08-lab-1"] .a8a-ley{display:flex;flex-wrap:wrap;gap:6px 14px;font:500 .8rem var(--f-display);color:var(--muted)}
+[id="08-lab-1"] .a8a-ley i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-1px;border:1.5px solid}
+</style>
+<div class="opciones">
+  <label>Cómo manda los CoA el servicio
+    <select id="a8a-modo">
+      <option value="cola">Con cola: reintenta hasta 5 veces (2, 4, 8, 16 s)</option>
+      <option value="directo">Sin cola: un solo intento y lo da por hecho</option>
+    </select>
+  </label>
+</div>
+<div class="ctls">
+  <label class="ctl">CoA que fallan al azar (silencio o 506) <output id="a8a-pv">20 %</output><input type="range" id="a8a-p" min="0" max="60" step="5" value="20" aria-label="Porcentaje de CoA que fallan"></label>
+  <label class="ctl">Casas sin sesión abierta esa noche <output id="a8a-sv">4</output><input type="range" id="a8a-s" min="0" max="12" step="1" value="4" aria-label="Casas sin sesión"></label>
+</div>
+<div class="btns">
+  <button type="button" id="a8a-cortar" class="primary">Mandar los 40 cortes</button>
+  <button type="button" id="a8a-rec">Correr la reconciliación nocturna</button>
+</div>
+<div class="a8a-grid" id="a8a-grid" aria-label="Las 40 casas en mora"></div>
+<div class="a8a-ley">
+  <span><i style="background:var(--good-soft);border-color:var(--good)"></i>en el portal (corte aplicado)</span>
+  <span><i style="background:var(--warm-soft);border-color:var(--warm)"></i>sigue navegando sin pagar</span>
+  <span><i style="background:var(--card);border-color:var(--line);border-style:dashed"></i>sin sesión: lo recibe al volver</span>
+  <span><i style="background:var(--accent-soft);border-color:var(--accent)"></i>corregida por la reconciliación</span>
+</div>
+<div class="readout texto" id="a8a-out" aria-live="polite"></div></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Provoca una diferencia y deja que la reconciliación la encuentre</h3></div><p>Con los tres servicios de la práctica anterior todavía corriendo, vas a cambiar a mano la sesión de Carmen Díaz (cliente 48214) con un CoA directo, sin pasar por el servicio de órdenes, como si alguien lo hubiera hecho desde la consola del BNG. Después vas a correr la reconciliación. En la cuarta terminal:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m bng_simulado.control sesion 48214</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient coa --linea "OLT-NORTE-1 xpon 0/5/3:5" --perfil PLAN-200</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m servicio_ordenes reconciliar</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m servicio_ordenes reconciliar --corregir</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m servicio_ordenes cola</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m bng_simulado.control sesion 48214</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Anota la política de Carmen antes del CoA a mano: <code>PLAN-500</code>, la de su plan «Hogar 500 + Voz».</span></li><li><span>Después del CoA, corre la reconciliación sin corregir y lee el informe: cuántas sesiones revisó, cuántas estaban bien y qué diferencia encontró.</span></li><li><span>Córrela con <code>--corregir</code>, mira el trabajo que quedó en la cola y vuelve a mirar la sesión de Carmen.</span></li></ol><p><b>Qué observar:</b> el informe revisa todas las sesiones de <code>BNG-NORTE-1</code> y encuentra una sola diferencia: la sesión de Carmen tiene <code>PLAN-200</code> y la base dice <code>PLAN-500</code>. Con <code>--corregir</code> encola un CoA, el trabajador del servicio lo manda y la sesión vuelve a <code>PLAN-500</code> sin cortarse. Nadie tuvo que enterarse por un reclamo de Carmen: lo encontró la comparación. Si <code>BNG-NORTE-2</code> no está levantado, el informe lo nombra entre los BNG que no respondieron.</p></div><div class="caso"><b>Un caso real</b><p>Un operador FTTH de la región tenía un servicio de órdenes cuidadoso, con cola, reintentos y claves de idempotencia, pero ninguna reconciliación: «si cada orden se cumple, no hace falta». Un fin de semana largo, una actualización del sistema de colas dejó de entregar los trabajos de un solo tipo, las reconexiones, durante unas horas. Los cortes salían, las reconexiones no. Los clientes que pagaron en esas horas siguieron en el portal hasta que llamaron, y el centro de atención los reconectaba a mano uno por uno sin saber que eran cientos. La corrección fue agregar una reconciliación cada cuatro horas, con una alarma por cantidad de diferencias por tipo: la primera corrida después del arreglo encontró a todos los que faltaban en un minuto.</p></div><div class="ml"><b>En la práctica</b><p>La pantalla de soporte del proyecto, <code>GET /clientes/48211</code>, junta en una sola respuesta lo que soporte necesita ante un «pagué y sigo sin Internet»: la ficha (qué dice la base), qué respondería RADIUS, las sesiones vivas (qué tiene el BNG), las últimas órdenes con su estado y la auditoría (quién mandó qué y cuándo). Con esas cinco cosas lado a lado, la pregunta deja de ser «¿qué le pasa al cliente?» y pasa a ser «¿en qué eslabón se cortó la cadena?»: el pago no llegó al BSS, la orden no llegó al servicio, el CoA está en la cola reintentando o la sesión ya tiene lo correcto y el problema es otro.</p></div><div class="prose"><p>La idea que queda de este capítulo: <b>cada orden se guarda, se aplica y se verifica; lo que falle lo encuentra la reconciliación, no el cliente.</b></p></div><div class="quiz"><h3>Pruébate</h3><details><summary>¿Por qué el servicio responde 202 y no espera el CoA-ACK para contestarle al BSS?</summary><p>Porque el BNG puede tardar, reintentar o estar caído, y el BSS no tiene por qué esperar esos tiempos. El 202 dice «la recibí, la guardé y la voy a cumplir»; el resultado final llega después, como un evento o una consulta.</p></details><details><summary>¿Qué se pierde si el servicio manda el CoA antes de cambiar la base, y la escritura en la base falla?</summary><p>El cambio entero: la sesión tiene lo nuevo, pero la próxima vez que la casa se conecte RADIUS le responderá lo que dice la base, que es lo viejo. Con la base primero, un CoA fallido solo retrasa el cambio.</p></details><details><summary>El BSS manda dos veces la misma reconexión con la misma <code>Idempotency-Key</code>. ¿Qué responde el servicio a la segunda?</summary><p>Exactamente la misma respuesta que a la primera, con un 200 y <code>Idempotent-Replayed: true</code>, sin registrar otra orden ni mandar otro CoA.</p></details><details><summary>Llega un corte emitido a las 20:55 cuando ya se aplicó una reconexión emitida a las 21:10. ¿Qué hace el servicio y por qué?</summary><p>Lo rechaza con un 409, «orden atrasada», porque fue emitido antes que la última orden ya aplicada de ese cliente. Si lo cumpliera, suspendería a alguien que ya pagó.</p></details><details><summary>¿Por qué el trabajador busca la sesión en la tabla de sesiones vivas y no supone que Las Acacias está en <code>BNG-NORTE-1</code>?</summary><p>Porque si el principal falla, las sesiones se abren en el respaldo. Con el atajo, los CoA irían al BNG equivocado, volverían con 503 y las órdenes se darían por cumplidas con las sesiones intactas.</p></details><details><summary>¿Qué compara la reconciliación nocturna y qué hace con lo que encuentra?</summary><p>La política que corresponde a cada cliente según la base con la que tiene de verdad cada sesión en cada BNG. Encola un CoA por cada política distinta, un Disconnect por cada baja con sesión abierta, informa las sesiones que la base no conoce y marca las fantasmas.</p></details></div><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué diferencia hay entre una cola de mensajes como RabbitMQ o Kafka y una tabla de trabajos en la base de datos, y cuándo conviene cada una?<small>Pista: busca «database as a queue vs message broker».</small></li><li>¿Qué propone el borrador de la IETF sobre el encabezado <code>Idempotency-Key</code> y en qué estado está?<small>Pista: busca «draft-ietf-httpapi-idempotency-key-header».</small></li><li>¿Qué son los niveles de aislamiento de una transacción y qué problema evita <code>BEGIN IMMEDIATE</code> en SQLite?<small>Pista: busca «SQLite BEGIN IMMEDIATE locking».</small></li><li>¿Qué es un <i>webhook</i> y cómo se asegura quien lo recibe de que el aviso viene del sistema que dice?<small>Pista: busca «webhook signature HMAC».</small></li><li>¿Qué es el patrón «captura de cambios de datos» (<i>change data capture</i>) y en qué se parece y se diferencia del patrón de bandeja de salida?<small>Pista: busca «outbox pattern vs change data capture».</small></li></ol></div><div class="vids"><span>Para saber más</span><a class="vid" href="https://microservices.io/patterns/data/transactional-outbox.html" target="_blank" rel="noopener">El patrón de bandeja de salida transaccional, en microservices.io (inglés) <small>lectura</small></a><a class="vid" href="https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-APIs/" target="_blank" rel="noopener">Making retries safe with idempotent APIs, Amazon Builders' Library (inglés) <small>lectura</small></a><a class="vid" href="https://fastapi.tiangolo.com/" target="_blank" rel="noopener">Documentación de FastAPI (inglés) <small>herramienta</small></a><a class="vid" href="https://aaramirez.github.io/telco/44-corte-y-reconexion.html" target="_blank" rel="noopener">Corte y reconexión, capítulo 44 de Cómo funciona un telco <small>lectura</small></a><a class="vid" href="https://aaramirez.github.io/automatizacion-del-bng/politicas-bng-ejemplo.zip" target="_blank" rel="noopener">Proyecto de ejemplo del curso: politicas-bng-ejemplo.zip <small>código</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const EV=[
+    {h:'20:55',t:'El BSS emite el corte de Marcos (mora). El mensaje se demora en una cola de integración.',orden:null},
+    {h:'21:10:02',t:'Marcos paga en el portal. Llega la reconexión.',orden:{num:'OS-81001',tipo:'reconectar',clave:'bss-pago-7781',emitida:'21:10'}},
+    {h:'21:10:09',t:'El BSS no recibió la respuesta a tiempo y reintenta la misma reconexión.',orden:{num:'OS-81001',tipo:'reconectar',clave:'bss-pago-7781',emitida:'21:10'}},
+    {h:'21:12',t:'Llega, por fin, el corte emitido a las 20:55.',orden:{num:'OS-81000',tipo:'cortar',clave:'bss-mora-5523',emitida:'20:55'}}
+  ];
+  let paso, estado, sesion, ordenes, coas, ultima, claves, res;
+  function reset(){paso=0;estado='activo';sesion='PLAN-500';ordenes=0;coas=0;ultima=null;claves={};res=[];pintar();
+    $('#a8b-out').innerHTML='<span>Marcos Ibáñez (casa 37, cliente 48037) está al día con PLAN-500. Avanza evento por evento.</span>';}
+  function aplicar(e){
+    const o=e.orden;
+    if(!o)return {cls:'rep',txt:'(todavía no llega al servicio)',msg:'El corte existe en el BSS, pero el servicio de órdenes todavía no lo recibió.'};
+    if($('#a8b-idem').checked&&claves[o.clave])return {cls:'rep',txt:'200 · repetida',msg:'Clave '+o.clave+' conocida y mismo cuerpo: el servicio responde lo mismo que la primera vez y no hace nada nuevo. Ni otra orden, ni otro CoA.'};
+    if($('#a8b-fecha').checked&&ultima&&o.emitida<ultima)return {cls:'no',txt:'409 · atrasada',msg:'Orden atrasada: fue emitida a las '+o.emitida+', antes que la última orden aplicada de Marcos ('+ultima+'). Se rechaza con su motivo y queda en la auditoría.'};
+    ordenes++;claves[o.clave]=true;
+    if(!ultima||o.emitida>ultima)ultima=o.emitida;
+    const ev=o.tipo==='cortar'?'mora':'pago';
+    const antes=estado;
+    if(ev==='mora')estado=(estado==='activo'||estado==='suspendido')?'suspendido':estado;
+    else estado=(estado==='suspendido'||estado==='activo')?'activo':estado;
+    const pol=estado==='suspendido'?'SUSPENDIDO':'PLAN-500';
+    coas++;const cambio=pol!==sesion;sesion=pol;
+    if(o.tipo==='cortar')return {cls:'no',txt:'202 · '+antes+' → '+estado,msg:'Se aplica el corte: '+antes+' → '+estado+'. Sale un CoA con SUSPENDIDO y el portal. Marcos, que pagó hace dos minutos, ve el portal de pago otra vez.'};
+    return {cls:'ok',txt:'202 · '+(antes===estado?'sin cambio':antes+' → '+estado),msg:(antes===estado?'Evento pago desde activo: la máquina de estados no cambia nada (Marcos todavía no estaba suspendido: el corte no llegó). ':'')+'Se registra la orden'+(cambio?' y sale un CoA.':' y sale un CoA que no cambia nada en la sesión.')+(!$('#a8b-idem').checked&&ordenes>1?' Sin clave, la repetición cuenta como otra orden: si el BSS cobra un cargo por cada reconexión confirmada, Marcos verá dos.':'')};
+  }
+  function pintar(){
+    $('#a8b-linea').innerHTML=EV.map((e,i)=>'<div class="a8b-ev'+(i===paso-1?' act':'')+(i>=paso?' pend':'')+'"><b>'+e.h+'</b>'+e.t+(res[i]?'<span class="r '+res[i].cls+'">'+res[i].txt+'</span>':'')+'</div>').join('');
+    const mal=paso>=4&&estado==='suspendido';
+    $('#a8b-est').innerHTML='<div>Estado en la base<b class="'+(mal?'mal':'')+'">'+estado+'</b></div><div>Política de la sesión<b class="'+(mal?'mal':'')+'">'+sesion+'</b></div><div>Órdenes registradas<b>'+ordenes+'</b></div><div>CoA mandados<b>'+coas+'</b></div>';
+  }
+  function siguiente(){
+    if(paso>=EV.length)return;
+    const r=aplicar(EV[paso]);res[paso]=r;paso++;pintar();
+    let fin='';
+    if(paso===EV.length){
+      fin=estado==='suspendido'?'<span class="warn">Resultado: Marcos pagó y quedó suspendido. Va a llamar, con razón. Activa «Rechazar órdenes atrasadas» y repite.</span>':
+        '<span class="ok">Resultado: Marcos pagó y navega con PLAN-500. '+(ordenes>1?'Pero el servicio registró '+ordenes+' órdenes donde hubo una sola decisión del cliente: activa la clave de idempotencia.':'Una decisión del cliente, una orden registrada.')+'</span>';
+    }
+    $('#a8b-out').innerHTML='<span class="big">'+EV[paso-1].h+' · '+(EV[paso-1].orden?EV[paso-1].orden.num+' · '+EV[paso-1].orden.tipo+' · clave '+EV[paso-1].orden.clave:'BSS')+'</span><span>'+r.msg+'</span>'+fin;
+  }
+  $('#a8b-sig').addEventListener('click',siguiente);
+  $('#a8b-todo').addEventListener('click',()=>{while(paso<EV.length)siguiente();});
+  $('#a8b-reset').addEventListener('click',reset);
+  ['#a8b-idem','#a8b-fecha'].forEach(s=>$(s).addEventListener('change',reset));
+  reset();
+})();
+</script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  let casas=[], cortado=false, reconciliado=false;
+  function inicial(){casas=Array.from({length:40},(_,i)=>({n:i+1,estado:'espera',intentos:0}));cortado=false;reconciliado=false;}
+  function pintar(){
+    $('#a8a-grid').innerHTML=casas.map(c=>'<div class="a8a-c '+(c.estado==='espera'?'':c.estado)+'" title="Casa en mora '+c.n+': '+c.estado+'">'+c.n+'</div>').join('');
+  }
+  function cortar(){
+    inicial();
+    const p=+$('#a8a-p').value/100, sin=+$('#a8a-s').value, cola=$('#a8a-modo').value==='cola';
+    // las casas sin sesión: al azar
+    const idx=[...casas.keys()].sort(()=>Math.random()-.5).slice(0,sin);
+    let coas=0, reintentos=0, muertos=0;
+    casas.forEach((c,i)=>{
+      if(idx.indexOf(i)>=0){c.estado='sinses';return;}
+      let ok=false;
+      const max=cola?5:1;
+      for(let k=1;k<=max;k++){coas++;if(k>1)reintentos++;c.intentos=k;if(Math.random()>=p){ok=true;break;}}
+      if(ok)c.estado='portal';else{c.estado='navega';if(cola)muertos++;}
+    });
+    cortado=true;pintar();
+    const nav=casas.filter(c=>c.estado==='navega').length, por=casas.filter(c=>c.estado==='portal').length;
+    $('#a8a-out').innerHTML='<span class="big">'+por+' en el portal · '+nav+' siguen navegando · '+sin+' sin sesión</span>'+
+      '<span>La base dice «suspendido» para las 40: se escribió primero, en la misma transacción que cada orden.</span>'+
+      '<span>CoA mandados: '+coas+(cola?' ('+reintentos+' reintentos; '+muertos+' trabajos quedaron muertos después de 5 intentos)':' (uno por casa; los que fallaron se dieron por hechos)')+'.</span>'+
+      (nav?'<span class="warn">'+nav+' casa'+(nav>1?'s':'')+' en mora '+(nav>1?'siguen':'sigue')+' navegando con su plan aunque la base diga suspendido. Si se desconectan, el próximo Access-Request las pone en el portal; si no, nadie se entera… salvo la reconciliación.</span>':'<span class="ok">Todas las casas con sesión quedaron en el portal.</span>')+
+      '<span>Las '+sin+' casas sin sesión no son un error: el trabajo termina como «sin-sesion» y RADIUS les dará SUSPENDIDO cuando vuelvan.</span>';
+  }
+  function reconciliar(){
+    if(!cortado){$('#a8a-out').innerHTML='<span class="warn">Primero manda los cortes.</span>';return;}
+    if(reconciliado){$('#a8a-out').innerHTML='<span>La reconciliación ya corrió: compara otra vez y no encuentra diferencias.</span>';return;}
+    let n=0;casas.forEach(c=>{if(c.estado==='navega'){c.estado='arreglada';n++;}});
+    reconciliado=true;pintar();
+    $('#a8a-out').innerHTML='<span class="big">La reconciliación revisó las sesiones de BNG-NORTE-1 y encontró '+n+' diferencia'+(n===1?'':'s')+'.</span>'+
+      (n?'<span>Para cada una, la base dice SUSPENDIDO y la sesión tiene su plan: encoló un CoA con SUSPENDIDO y el portal. Al día siguiente, a primera hora, quedaron en el portal.</span>':'<span>Todo coincidía: el día salió bien.</span>')+
+      '<span>Las casas sin sesión no aparecen: no hay sesión que comparar. Si alguna se conecta, RADIUS ya le responde con la base.</span>'+
+      '<span>Prueba ahora «sin cola» con un 40 % de fallas: la reconciliación encuentra muchas más, y el informe de la mañana lo hace evidente.</span>';
+  }
+  $('#a8a-p').addEventListener('input',()=>{$('#a8a-pv').textContent=$('#a8a-p').value+' %';});
+  $('#a8a-s').addEventListener('input',()=>{$('#a8a-sv').textContent=$('#a8a-s').value;});
+  $('#a8a-cortar').addEventListener('click',cortar);
+  $('#a8a-rec').addEventListener('click',reconciliar);
+  inicial();pintar();
+  $('#a8a-out').innerHTML='<span>Las 40 casas en mora todavía navegan con su plan. Elige cómo manda los CoA el servicio y aprieta «Mandar los 40 cortes».</span>';
+})();
+</script>
+</body>
+</html>

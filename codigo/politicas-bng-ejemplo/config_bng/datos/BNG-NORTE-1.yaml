@@ -1,0 +1,38 @@
+# BNG-NORTE-1: el principal de la central Norte (Las Acacias). Marca X.
+nombre: BNG-NORTE-1
+marca: X
+
+redundancia:
+  par: BNG-NORTE-2
+  rol: principal
+  prioridad: 200
+
+interfaz:
+  - nombre: lag-1
+    descripcion: hacia AGR-NORTE-1 (clientes)
+    s-vlan: [2001, 2010]      # 2001: barrio antiguo (PPPoE); 2010: todo Las Acacias
+
+pool:
+  - nombre: ACACIAS-CGN
+    tipo: cgnat
+    prefijo: 100.64.12.0/22
+    descripcion: Las Acacias
+  - nombre: CENTRO-CGN
+    tipo: cgnat
+    prefijo: 100.64.20.0/24
+    descripcion: barrio antiguo, PPPoE
+  - nombre: FIJAS-NORTE
+    tipo: fijas
+    prefijo: 198.51.100.0/25
+    descripcion: IP fijas (las da RADIUS con Framed-IP-Address)
+  - nombre: NORTE1-WAN6
+    tipo: ipv6
+    prefijo: 2001:db8:12ff::/48
+    descripcion: enlace BNG-ONT en IPv6
+
+cgnat:
+  pool-publico: 203.0.113.0/26
+
+radius:
+  coa:
+    puerto: 3799

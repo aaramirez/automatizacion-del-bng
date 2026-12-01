@@ -1,0 +1,35 @@
+# Fragmento de sites-available/default (FreeRADIUS 3.x), comentado en español.
+server default {
+    listen { type = auth   ipaddr = * port = 1812 }
+    listen { type = acct   ipaddr = * port = 1813 }
+
+    authorize {
+        # ¿Quién es? En IPoE, el User-Name es la línea (Agent-Circuit-Id).
+        preprocess
+        sql                     # busca en radcheck/radreply y en el grupo (radusergroup -> radgroupreply)
+        if (notfound) {
+            update reply { Reply-Message := "línea o usuario desconocido" }
+            reject
+        }
+        pap
+        chap
+    }
+
+    authenticate {
+        Auth-Type PAP  { pap }
+        Auth-Type CHAP { chap }
+    }
+
+    post-auth {
+        # ¿Qué le toca? Lo simple está en las tablas; lo complejo (estado, marca del BNG)
+        # se le pregunta a un servicio propio por REST.
+        rest
+        Post-Auth-Type REJECT {
+            sql                 # guarda los rechazos (radpostauth)
+        }
+    }
+
+    accounting {
+        sql                     # radacct: inicio, intermedios y fin
+    }
+}

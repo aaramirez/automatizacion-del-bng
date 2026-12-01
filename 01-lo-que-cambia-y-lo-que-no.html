@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lo que cambia y lo que no · Automatizar el BNG: RADIUS, políticas y configuración como código · Automatizar el BNG: RADIUS, políticas y configuración como código</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Cómo se construye el software que gestiona los BNG de un operador: el servidor RADIUS y su base de suscriptores, los atributos de cada fabricante, el servicio que convierte las órdenes del negocio en RADIUS y CoA, la contabilidad, la configuración del BNG como código con plantillas, NETCONF y gNMI, y la escala, la seguridad, las pruebas y la operación de todo eso.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="lo-que-cambia-y-lo-que-no">
+<header class="topbar"><a class="brand" href="index.html"><b>Automatizar</b> el BNG</a><span class="eyebrow">Curso visual e interactivo · Telco</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 01 DE 16</span><h1>Lo que cambia cada día y lo que cambia cada año</h1><p class="lede">En la OLT, dar de alta a un cliente es cambiar la configuración del equipo. En el BNG, no: su configuración se toca unas pocas veces al año, mientras que los cortes, las reconexiones y los cambios de plan pasan cientos de veces al día en otro lugar. Este capítulo separa esos dos ritmos y presenta el software que se encarga de cada uno.</p></header>
+<section><div class="prose"><p>Primer lunes de diciembre en Fibra Ejemplo. Noelia, la ingeniera de red que es dueña de la configuración de los BNG, abre el historial de <code>BNG-NORTE-1</code> para preparar el informe del año. Lo cuenta dos veces porque no lo cree: en doce meses, la configuración del equipo cambió once veces. Un pool nuevo, dos ajustes de los perfiles de velocidad, la renovación de un secreto, una versión de software y poco más.</p><p>En la mesa de al lado, Ramiro, el desarrollador que lleva el servicio de órdenes y el servidor RADIUS, mira sus propios registros del mismo año y se ríe. Solo en la región Norte, su servidor contestó millones de pedidos de sesión y su servicio mandó decenas de miles de órdenes a sesiones abiertas: suspensiones por falta de pago, reconexiones, subidas de plan. «Tú tocas el edificio», le dice a Noelia, «yo programo las llaves».</p><p>Los dos trabajan sobre el mismo equipo, pero a ritmos que no se parecen en nada. Este curso trata de los dos programas que hacen ese trabajo: el que decide sobre cada sesión, cientos de veces al día, y el que guarda la configuración del BNG como código y la cambia, con mucho cuidado, unas pocas veces al año. Antes de construir nada, este primer capítulo separa con precisión qué cambia en cada ritmo.</p></div><figure class="fig fig-arquitectura" id="01-diagrama-1"><div class="lienzo"><svg viewBox="0 0 960 460" style="min-width:760px" role="img" aria-label="Dónde estamos: a la izquierda los sistemas del negocio, BSS y OSS; en el centro, resaltado, el software de este curso en dos bloques, el programa de las sesiones con el servicio de órdenes, la base de suscriptores y los servidores radius-1 y radius-2, que cambia cientos de veces por día, y el programa de la configuración con el repositorio, las plantillas y el despliegue, que cambia pocas veces al año; a la derecha, la red con BNG-NORTE-1 y BNG-NORTE-2 en espejo. El BSS manda órdenes al servicio, el OSS informa qué línea es de quién, los BNG preguntan a RADIUS por los puertos 1812 y 1813, el servicio manda CoA al puerto 3799 y el despliegue lleva la configuración por NETCONF. En gris, la OLT con su gestor y el ACS, de otros cursos.">
+  <defs>
+    <marker id="a11-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" class="fl-muted"/></marker>
+    <marker id="a11-fl-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+    <marker id="a11-fl-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-red)"/></marker>
+    <symbol id="a11-bng" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M7 9.5h10M14 7l3 2.5-3 2.5M17 14.5H7M10 12l-3 2.5 3 2.5"/></g></symbol>
+    <symbol id="a11-db" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><ellipse cx="12" cy="5.5" rx="7" ry="2.5"/><path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/></g></symbol>
+    <symbol id="a11-srv" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="4" y="3" width="16" height="7" rx="1.5"/><rect x="4" y="14" width="16" height="7" rx="1.5"/><path d="M8 6.5h.01M8 17.5h.01M12 6.5h5M12 17.5h5"/></g></symbol>
+  </defs>
+
+  
+  <rect x="16" y="36" width="230" height="390" rx="12" class="d-sis"/>
+  <text x="30" y="58" class="t t-xs t-b k-sis">SISTEMAS DEL NEGOCIO</text>
+  <rect x="264" y="36" width="414" height="390" rx="12" class="caja"/>
+  <text x="280" y="58" class="t t-xs t-b">ESTE CURSO</text>
+  <rect x="696" y="36" width="248" height="390" rx="12" class="d-oper"/>
+  <text x="710" y="58" class="t t-xs t-b k-oper">RED</text>
+
+  
+  <rect x="38" y="96" width="186" height="58" rx="9" class="caja"/>
+  <text x="52" y="120" class="t t-b">BSS</text><text x="52" y="140" class="t t-s t-m">vende, factura y cobra</text>
+  <rect x="38" y="292" width="186" height="58" rx="9" class="caja"/>
+  <text x="52" y="316" class="t t-b">OSS</text><text x="52" y="336" class="t t-s t-m">inventario: qué línea es de quién</text>
+
+  
+  <rect x="282" y="70" width="378" height="190" rx="10" class="c-apl"/>
+  <text x="296" y="90" class="t t-xs t-b k-apl">PROGRAMA DE LAS SESIONES · CIENTOS POR DÍA</text>
+  <rect x="298" y="104" width="168" height="52" rx="8" class="caja"/>
+  <text x="310" y="126" class="t t-b">Servicio de órdenes</text><text x="310" y="144" class="t t-s t-m">cortar, reconectar, plan</text>
+  <rect x="298" y="190" width="168" height="54" rx="8" class="caja"/>
+  <use href="#a11-db" x="306" y="200" width="26" height="26" class="ico"/>
+  <text x="338" y="212" class="t t-b">Base de</text><text x="338" y="230" class="t t-b">suscriptores</text>
+  <rect x="492" y="190" width="152" height="54" rx="8" class="caja"/>
+  <use href="#a11-srv" x="500" y="200" width="26" height="26" class="ico"/>
+  <text x="532" y="212" class="t t-b t-mono">radius-1</text><text x="532" y="230" class="t t-b t-mono">radius-2</text>
+  <line x1="382" y1="156" x2="382" y2="187" class="ln s-apl" style="stroke-width:2" marker-end="url(#a11-fl-apl)"/>
+  <text x="390" y="176" class="t t-s k-apl">escribe</text>
+  <line x1="491" y1="217" x2="469" y2="217" class="ln s-apl" style="stroke-width:2" marker-end="url(#a11-fl-apl)"/>
+  <text x="479" y="208" class="t t-s k-apl" text-anchor="middle">lee</text>
+
+  
+  <rect x="282" y="282" width="378" height="128" rx="10" class="c-red"/>
+  <text x="296" y="302" class="t t-xs t-b k-red">PROGRAMA DE LA CONFIGURACIÓN · POCAS VECES AL AÑO</text>
+  <rect x="298" y="318" width="104" height="54" rx="8" class="caja"/>
+  <text x="308" y="340" class="t t-b">Repositorio</text><text x="308" y="358" class="t t-s t-m">datos YAML</text>
+  <rect x="420" y="318" width="104" height="54" rx="8" class="caja"/>
+  <text x="430" y="340" class="t t-b">Plantillas</text><text x="430" y="358" class="t t-s t-m">una por marca</text>
+  <rect x="542" y="318" width="104" height="54" rx="8" class="caja"/>
+  <text x="552" y="340" class="t t-b">Despliegue</text><text x="552" y="358" class="t t-s t-m">revisado, por etapas</text>
+  <line x1="402" y1="345" x2="417" y2="345" class="ln s-red" style="stroke-width:2" marker-end="url(#a11-fl-red)"/>
+  <line x1="524" y1="345" x2="539" y2="345" class="ln s-red" style="stroke-width:2" marker-end="url(#a11-fl-red)"/>
+  <text x="296" y="396" class="t t-s k-red">dueña: Noelia, ingeniera de red</text>
+
+  
+  <rect x="716" y="100" width="210" height="56" rx="9" class="caja"/>
+  <use href="#a11-bng" x="724" y="111" width="32" height="32" class="ico"/>
+  <text x="764" y="124" class="t t-b t-mono">BNG-NORTE-1</text><text x="764" y="142" class="t t-s t-m">principal</text>
+  <rect x="716" y="196" width="210" height="56" rx="9" class="caja"/>
+  <use href="#a11-bng" x="724" y="207" width="32" height="32" class="ico"/>
+  <text x="764" y="220" class="t t-b t-mono">BNG-NORTE-2</text><text x="764" y="238" class="t t-s t-m">respaldo</text>
+  <path d="M900 158v36" class="ln" style="stroke-width:2"/>
+  <text x="908" y="181" class="t t-s t-m">espejo</text>
+  <g class="apagado">
+    <rect x="716" y="296" width="210" height="46" rx="9" class="caja"/>
+    <text x="728" y="316" class="t t-s t-b">OLT y su gestor</text><text x="728" y="332" class="t t-s t-m">en «Gestores de OLT»</text>
+    <rect x="716" y="356" width="210" height="46" rx="9" class="caja"/>
+    <text x="728" y="376" class="t t-s t-b">ACS del equipo de la casa</text><text x="728" y="392" class="t t-s t-m">en «Gestión remota de equipos»</text>
+  </g>
+
+  
+  <line x1="224" y1="125" x2="295" y2="128" class="ln" style="stroke-width:2" marker-end="url(#a11-fl)"/>
+  <text x="232" y="116" class="t t-s t-m">órdenes</text>
+  <path d="M224 312H272V226H295" class="ln" style="stroke-width:2" marker-end="url(#a11-fl)"/>
+  <text x="228" y="304" class="t t-s t-m">líneas</text>
+  <line x1="466" y1="122" x2="713" y2="122" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a11-fl-apl)"/>
+  <text x="560" y="114" class="t t-s k-apl">CoA · UDP 3799</text>
+  <path d="M716 146L646 200" class="ln s-apl" style="stroke-width:2" marker-end="url(#a11-fl-apl)"/>
+  <line x1="716" y1="224" x2="647" y2="224" class="ln s-apl" style="stroke-width:2" marker-end="url(#a11-fl-apl)"/>
+  <text x="650" y="242" class="t t-s k-apl">1812·1813</text>
+  <path d="M646 345H690V244H713" class="ln s-red" style="stroke-width:2" marker-end="url(#a11-fl-red)"/>
+  <text x="700" y="274" class="t t-s k-red">NETCONF</text>
+
+  <text x="480" y="448" text-anchor="middle" class="t t-s t-m">Arriba, lo que cambia para un cliente; abajo, lo que cambia para todos. En gris, lo que es de otros cursos.</text>
+</svg></div><figcaption><b>Dónde estamos.</b> Tres franjas. A la izquierda, los sistemas del negocio: el BSS, que vende, factura y cobra, y el OSS, que lleva el inventario. En el centro, resaltado, el software de este curso, en dos bloques: arriba, el de las sesiones (servicio de órdenes, base de suscriptores y servidores RADIUS), que se mueve todos los días; abajo, el de la configuración (repositorio, plantillas y despliegue), que se mueve pocas veces al año. A la derecha, la red: <code>BNG-NORTE-1</code> y <code>BNG-NORTE-2</code>, en espejo. En gris, lo que es de otros cursos: la OLT con su gestor y el ACS que configura el equipo de la casa.</figcaption></figure></section>
+<section><h2>El BNG en una línea</h2><div class="prose"><p>El <b>BNG</b> (<i>Broadband Network Gateway</i>, pasarela de red de banda ancha) es el equipo por el que cada casa entra a Internet. Cuando una casa se conecta, el BNG hace cuatro cosas, siempre en el mismo orden: <b>abre la sesión</b>, ya sea <b>PPPoE</b> (<i>Point-to-Point Protocol over Ethernet</i>, protocolo punto a punto sobre Ethernet), con usuario y clave, o <b>IPoE</b> (<i>IP over Ethernet</i>, IP sobre Ethernet), sin clave y reconociendo la línea; <b>pregunta a RADIUS</b> (<i>Remote Authentication Dial-In User Service</i>, servicio de autenticación remota de usuarios) si esa casa es clienta y qué compró; <b>da la dirección</b>, sacada de un <b>pool</b> (conjunto de direcciones) o fija; y <b>aplica la política</b>, el perfil de velocidad del plan.</p><p>Todo eso está explicado a fondo, para cualquier lector, en el curso <a href="https://aaramirez.github.io/bng/temario.html" target="_blank" rel="noopener">BNG: la puerta de banda ancha</a>. Aquí se da por sabido y se mira desde otro lado: el del software que alimenta esas cuatro decisiones.</p></div><figure class="fig fig-flujo" id="01-diagrama-2"><div class="lienzo"><svg viewBox="0 0 1060 480" style="min-width:760px" role="img" aria-label="Flujo de una sesión IPoE que abre: la casa 14 pide dirección con un DHCP Discover al que la OLT agrega la línea 0/5/3:1; BNG-NORTE-1 retiene el pedido y manda a radius-1 un Access-Request con esa línea como usuario; radius-1 busca la línea en la base de suscriptores y encuentra a Elena con PLAN-200 activo; radius-1 responde Access-Accept con el pool ACACIAS-CGN y el perfil PLAN-200; el BNG ofrece la dirección 100.64.12.37 y aplica el perfil que ya tenía definido en su configuración. A la derecha, los pasos 2 a 4 dependen de los datos y el paso 5 de la configuración del BNG.">
+  <defs>
+    <marker id="a12-fl-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+    <marker id="a12-fl-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-red)"/></marker>
+    <symbol id="a12-casa" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 11 12 4l9 7"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-5h4v5"/></g></symbol>
+    <symbol id="a12-bng" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M7 9.5h10M14 7l3 2.5-3 2.5M17 14.5H7M10 12l-3 2.5 3 2.5"/></g></symbol>
+    <symbol id="a12-srv" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="4" y="3" width="16" height="7" rx="1.5"/><rect x="4" y="14" width="16" height="7" rx="1.5"/><path d="M8 6.5h.01M8 17.5h.01M12 6.5h5M12 17.5h5"/></g></symbol>
+    <symbol id="a12-db" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6"><ellipse cx="12" cy="5.5" rx="7" ry="2.5"/><path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/></g></symbol>
+  </defs>
+
+  
+  <rect x="20" y="16" width="170" height="56" rx="10" class="d-casa"/><use href="#a12-casa" x="30" y="28" width="30" height="30" class="ico"/>
+  <text x="68" y="40" class="t t-b">Casa 14</text><text x="68" y="58" class="t t-s">ONT, vía la OLT</text>
+  <rect x="270" y="16" width="170" height="56" rx="10" class="caja"/><use href="#a12-bng" x="280" y="28" width="30" height="30" class="ico"/>
+  <text x="318" y="40" class="t t-b t-mono">BNG-NORTE-1</text><text x="318" y="58" class="t t-s t-m">abre y aplica</text>
+  <rect x="520" y="16" width="170" height="56" rx="10" class="c-apl"/><use href="#a12-srv" x="530" y="28" width="30" height="30" class="ico"/>
+  <text x="568" y="40" class="t t-b t-mono">radius-1</text><text x="568" y="58" class="t t-s">decide</text>
+  <rect x="750" y="16" width="170" height="56" rx="10" class="caja"/><use href="#a12-db" x="760" y="28" width="30" height="30" class="ico"/>
+  <text x="798" y="40" class="t t-b">Base de</text><text x="798" y="58" class="t t-b">suscriptores</text>
+  <line x1="105" y1="72" x2="105" y2="440" class="vida"/>
+  <line x1="355" y1="72" x2="355" y2="440" class="vida"/>
+  <line x1="605" y1="72" x2="605" y2="440" class="vida"/>
+  <line x1="835" y1="72" x2="835" y2="440" class="vida"/>
+
+  
+  <line x1="105" y1="126" x2="353" y2="128" class="ln s-red" style="stroke-width:2.2" marker-end="url(#a12-fl-red)"/>
+  <text x="114" y="104" class="t t-s">① DHCP Discover</text>
+  <text x="114" y="119" class="t t-s t-mono t-m">+ línea 0/5/3:1 (opción 82)</text>
+  
+  <line x1="355" y1="184" x2="603" y2="186" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a12-fl-apl)"/>
+  <text x="364" y="160" class="t t-s">② Access-Request</text>
+  <text x="364" y="176" class="t t-s t-mono t-m">User-Name = OLT-NORTE-1 xpon 0/5/3:1</text>
+  
+  <line x1="605" y1="232" x2="833" y2="234" class="ln s-apl" style="stroke-width:2" marker-end="url(#a12-fl-apl)"/>
+  <text x="614" y="224" class="t t-s">③ ¿de quién es esta línea?</text>
+  <line x1="835" y1="270" x2="607" y2="272" class="ln s-apl ln-d" style="stroke-width:2" marker-end="url(#a12-fl-apl)"/>
+  <text x="626" y="262" class="t t-s t-mono">Elena · PLAN-200 · activo</text>
+  
+  <line x1="605" y1="334" x2="357" y2="336" class="ln s-apl" style="stroke-width:2.4" marker-end="url(#a12-fl-apl)"/>
+  <text x="378" y="310" class="t t-s">④ Access-Accept</text>
+  <text x="378" y="326" class="t t-s t-mono t-m">pool ACACIAS-CGN · perfil PLAN-200</text>
+  
+  <line x1="355" y1="392" x2="107" y2="394" class="ln s-red" style="stroke-width:2.2" marker-end="url(#a12-fl-red)"/>
+  <text x="128" y="370" class="t t-s">⑤ DHCP Offer</text>
+  <text x="128" y="385" class="t t-s t-mono t-m">100.64.12.37</text>
+  <rect x="365" y="404" width="230" height="30" rx="6" class="c-red"/>
+  <text x="375" y="424" class="t t-s">aplica PLAN-200, ya definido en él</text>
+
+  
+  <g class="t t-xs t-b">
+    <path d="M950 150v196" class="ln s-apl" style="stroke-width:3"/>
+    <text x="960" y="220" class="k-apl">DATOS</text>
+    <text x="960" y="236" class="t-m">qué le toca</text><text x="960" y="250" class="t-m">a esta casa:</text><text x="960" y="264" class="t-m">cambia cada día</text>
+    <path d="M950 362v72" class="ln s-red" style="stroke-width:3"/>
+    <text x="960" y="384" class="k-red">CONFIGURACIÓN</text>
+    <text x="960" y="400" class="t-m">el pool y el perfil</text><text x="960" y="414" class="t-m">ya existen:</text><text x="960" y="428" class="t-m">cambia poco</text>
+  </g>
+  <text x="470" y="466" text-anchor="middle" class="t t-s t-m">El BNG sabe cómo dar una dirección y aplicar un perfil; RADIUS le dice cuál le toca a cada casa.</text>
+</svg></div><figcaption><b>Una sesión IPoE que abre, en cuatro pasos.</b> Cuatro participantes: la casa 14 (con la OLT en el medio, que agrega la identificación de la línea), <code>BNG-NORTE-1</code>, <code>radius-1</code> y la base de suscriptores; el tiempo corre hacia abajo. ① La casa pide dirección (DHCP Discover). ② El BNG retiene el pedido y pregunta a RADIUS con un Access-Request que lleva la línea <code>OLT-NORTE-1 xpon 0/5/3:1</code>. ③ RADIUS busca la línea en la base. ④ RADIUS contesta Access-Accept con el pool y el perfil <code>PLAN-200</code>. ⑤ El BNG ofrece la dirección <code>100.64.12.37</code> y aplica la política. A la derecha, en dos colores, qué parte del recorrido depende de la configuración del BNG (el pool y el perfil ya existen en el equipo) y qué parte depende de los datos (qué perfil le toca a esta casa).</figcaption></figure><div class="prose"><p>Fíjate en el paso ④ del diagrama. RADIUS no le manda al BNG «200 Mbps de bajada y 100 de subida»: le manda el <b>nombre</b> de un perfil, <code>PLAN-200</code>, que el BNG ya tiene definido en su configuración. Tampoco le manda una dirección: le dice de qué pool sacarla. Esa división del trabajo es la idea de todo el capítulo. El equipo sabe <b>cómo</b> se hace cada cosa; RADIUS le dice <b>a quién</b> le toca cada una.</p></div></section>
+<section><h2>La analogía del hotel</h2><div class="analogia"><b>Imagínalo así</b><p>Piensa en un hotel grande. Una vez al año, en temporada baja, los arquitectos remodelan: abren un ala nueva, cambian las cerraduras de un piso, agregan un ascensor. Son obras planificadas, con planos, permisos y un ingeniero que firma, porque un error deja sin agua a cuatrocientas habitaciones. Pero cada día, en la recepción, alguien programa llaves: la tarjeta del huésped que llega, la que se anula al que se fue sin pagar, la que se cambia al que pasó a una suite. Nadie llama a un arquitecto para programar una llave, y nadie remodela el ala oeste porque llegó un huésped.</p></div><div class="prose"><p>En la red, el edificio es la <b>configuración del BNG</b>: sus interfaces, sus pools, sus perfiles de velocidad, el <b>CGNAT</b> (<i>Carrier-Grade NAT</i>, traducción de direcciones a escala de operador) y la redundancia con su gemelo. La recepción es <b>RADIUS con su base de suscriptores</b>, y cada llave es la respuesta que recibe una sesión: este cliente, este perfil, este pool. La tarjeta que se anula sin echar al huésped del hotel es el perfil <code>SUSPENDIDO</code>: el cliente que no pagó sigue adentro, pero su llave solo abre la puerta del portal de pago.</p></div><figure class="fig fig-esquema" id="01-diagrama-3"><div class="lienzo"><svg viewBox="0 0 960 450" style="min-width:760px" role="img" aria-label="El edificio y la recepción. A la izquierda el hotel, a la derecha el BNG, con piezas equivalentes unidas por flechas. Arriba, lo que cambia cada día: programar la llave del huésped equivale al Access-Accept con el perfil y el pool de la casa; anular la tarjeta sin echar al huésped equivale al perfil SUSPENDIDO; cambiar la llave con el huésped adentro equivale a un CoA. Abajo, lo que cambia pocas veces al año: abrir un ala nueva equivale a agregar un pool; redefinir las suites, a ajustar el perfil PLAN-500; cambiar las cerraduras de un piso, a rotar el secreto RADIUS.">
+  <defs>
+    <marker id="a13-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" class="fl-muted"/></marker>
+  </defs>
+  <text x="235" y="28" text-anchor="middle" class="t t-xs t-b t-m">EL HOTEL</text>
+  <text x="725" y="28" text-anchor="middle" class="t t-xs t-b t-m">EL BNG</text>
+
+  
+  <rect x="30" y="44" width="410" height="160" rx="10" class="c-apl"/>
+  <text x="46" y="70" class="t t-b k-apl">Recepción · cada día</text>
+  <text x="46" y="108" class="t">Programar la llave del huésped que llega</text>
+  <text x="46" y="142" class="t">Anular la tarjeta sin echarlo del hotel</text>
+  <text x="46" y="176" class="t">Cambiar la llave con el huésped adentro</text>
+  <rect x="520" y="44" width="410" height="160" rx="10" class="c-apl"/>
+  <text x="536" y="70" class="t t-b k-apl">Sesiones · cada día, por RADIUS y CoA</text>
+  <text x="536" y="108" class="t">Access-Accept: perfil y pool de la casa</text>
+  <text x="536" y="142" class="t">Perfil <tspan class="t-mono">SUSPENDIDO</tspan>: solo el portal de pago</text>
+  <text x="536" y="176" class="t">CoA: perfil nuevo con la sesión abierta</text>
+  <line x1="444" y1="104" x2="516" y2="104" class="ln ln-d" marker-end="url(#a13-fl)"/>
+  <line x1="444" y1="138" x2="516" y2="138" class="ln ln-d" marker-end="url(#a13-fl)"/>
+  <line x1="444" y1="172" x2="516" y2="172" class="ln ln-d" marker-end="url(#a13-fl)"/>
+
+  
+  <rect x="30" y="230" width="410" height="160" rx="10" class="c-red"/>
+  <text x="46" y="256" class="t t-b k-red">Edificio · una vez al año</text>
+  <text x="46" y="294" class="t">Abrir un ala nueva</text>
+  <text x="46" y="328" class="t">Redefinir cómo son las suites</text>
+  <text x="46" y="362" class="t">Cambiar las cerraduras de un piso</text>
+  <rect x="520" y="230" width="410" height="160" rx="10" class="c-red"/>
+  <text x="536" y="256" class="t t-b k-red">Configuración · pocas veces al año, con revisión</text>
+  <text x="536" y="294" class="t">Agregar un pool para un barrio</text>
+  <text x="536" y="328" class="t">Ajustar el perfil <tspan class="t-mono">PLAN-500</tspan></text>
+  <text x="536" y="362" class="t">Rotar el secreto RADIUS del BNG</text>
+  <line x1="444" y1="290" x2="516" y2="290" class="ln ln-d" marker-end="url(#a13-fl)"/>
+  <line x1="444" y1="324" x2="516" y2="324" class="ln ln-d" marker-end="url(#a13-fl)"/>
+  <line x1="444" y1="358" x2="516" y2="358" class="ln ln-d" marker-end="url(#a13-fl)"/>
+
+  <text x="480" y="424" text-anchor="middle" class="t t-s t-m">Nadie llama a un arquitecto para programar una llave,</text>
+  <text x="480" y="440" text-anchor="middle" class="t t-s t-m">y nadie toca la configuración del BNG para cortar a un moroso.</text>
+</svg></div><figcaption><b>El edificio y la recepción.</b> A la izquierda, el hotel: el edificio con sus alas y cerraduras, que se remodela una vez al año, y la recepción, donde se programan llaves todos los días. A la derecha, el BNG con las mismas dos partes: abajo, la configuración (interfaces, pools, perfiles, CGNAT, redundancia), que cambia pocas veces y con revisión; arriba, las sesiones, que reciben su «llave» de RADIUS cada vez que abren o cuando llega una orden. Entre las dos columnas, flechas que unen cada pieza del hotel con su par en la red: la llave del huésped con la respuesta de RADIUS, la tarjeta anulada con el perfil <code>SUSPENDIDO</code>, el ala nueva con el pool nuevo.</figcaption></figure><div class="prose"><p>La analogía tiene un límite que conviene ver ya. En un hotel, la llave del huésped se programa una vez, cuando llega. En el BNG, la «llave» también se puede cambiar con el huésped adentro: una orden llamada <b>CoA</b> (<i>Change of Authorization</i>, cambio de autorización) cambia el perfil de una sesión abierta sin cortarla. Eso es lo que permite suspender a un moroso, reconectarlo cuando paga o subirle el plan en segundos. El capítulo <a href="07-coa-desde-el-codigo.html">CoA y Disconnect desde el código</a> lo construye.</p></div></section>
+<section><h2>Lo que cambia poco</h2><div class="prose"><p>La configuración del BNG describe la capacidad que el equipo ofrece a todos los clientes. Son seis familias de cosas, y cada una está explicada en el curso <a href="https://aaramirez.github.io/bng/temario.html" target="_blank" rel="noopener">BNG</a>:</p><div class="tbl"><table><thead><tr><th>Qué</th><th>Ejemplo en <code>BNG-NORTE-1</code></th><th>Cuándo cambia</th></tr></thead><tbody><tr><td><b>Interfaces</b> (<i>interfaces</i>) y VLAN de acceso</td><td>La S-VLAN 2010, «todo Las Acacias», que llega desde la <code>OLT-NORTE-1</code></td><td>Cuando se conecta un barrio nuevo o una OLT nueva</td></tr><tr><td><b>Pools</b> de direcciones</td><td><code>100.64.12.0/22</code> para Las Acacias, con CGNAT, y <code>198.51.100.0/25</code> para las IP fijas</td><td>Cuando un barrio crece y el pool se queda chico</td></tr><tr><td><b>Perfiles de velocidad</b> (<i>rate profiles</i>)</td><td><code>PLAN-200</code> (200/100 Mbps), <code>PLAN-500</code> (500/250 Mbps) y <code>SUSPENDIDO</code> (1 Mbps y portal cautivo)</td><td>Cuando el área de producto lanza un plan o ajusta uno</td></tr><tr><td><b>CGNAT</b></td><td>Cuántos puertos públicos le tocan a cada casa y dónde se guardan los registros</td><td>Pocas veces: es delicado y tiene obligaciones legales</td></tr><tr><td><b>Servidores RADIUS</b> y secretos</td><td><code>radius-1</code> y <code>radius-2</code>, con el secreto propio de este BNG</td><td>Al rotar secretos o al mover los servidores</td></tr><tr><td><b>Redundancia</b> (<i>redundancy</i>)</td><td>El espejo de sesiones con <code>BNG-NORTE-2</code></td><td>Casi nunca, salvo al cambiar el diseño</td></tr></tbody></table></div><p>Hay tres cosas que estas filas tienen en común. <b>Afectan a muchos clientes a la vez</b>: un error en el perfil <code>PLAN-500</code> deja mal a todas las casas de 500 Mbps de la región. <b>Las decide un ingeniero de red</b>, en Fibra Ejemplo Noelia, con un motivo escrito y una revisión. Y <b>se aplican con calma</b>, en una ventana de mantenimiento, primero en el BNG de respaldo y después en el principal.</p><p>Por eso el programa que maneja esta configuración no tiene que ser rápido: tiene que ser <b>seguro</b>. Lo que importa es saber exactamente qué va a cambiar antes de cambiarlo, poder deshacerlo y detectar si alguien tocó algo a mano. La parte 4 del curso, desde <a href="10-plantillas-y-fuente-de-verdad.html">Plantillas y fuente de verdad</a>, construye ese programa.</p></div></section>
+<section><h2>Lo que cambia todos los días</h2><div class="prose"><p>Del otro lado están los cambios que tocan a <b>un</b> cliente:</p><ul><li><b>Altas</b> (<i>activations</i>): una casa nueva de Las Acacias empieza a navegar.</li><li><b>Cortes</b> por falta de pago: el cliente pasa al perfil <code>SUSPENDIDO</code>, que lo deja entrar solo al <b>portal cautivo</b> (<i>captive portal</i>), la página donde puede ver su deuda y pagar.</li><li><b>Reconexiones</b> (<i>reconnections</i>): el cliente pagó y vuelve a su plan.</li><li><b>Cambios de plan</b>: Elena sube de 200 a 500 Mbps.</li><li><b>Bajas</b> (<i>terminations</i>): la línea deja de pertenecer a alguien.</li><li><b>Prepago</b> (<i>prepaid</i>): la sesión vence sola a una hora fija y se renueva con cada recarga.</li></ul><p>Ninguno de estos cambios toca la configuración del BNG. El perfil <code>PLAN-500</code> ya existe; lo único que cambia es <b>a quién</b> se le aplica. Y eso se escribe en una fila de una base de datos, no en el equipo:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln"># Configuración del BNG (cambia pocas veces al año): el perfil existe una vez</span>
+<span class="ln">perfil PLAN-500   bajada 500M   subida 250M</span>
+<span class="ln"></span>
+<span class="ln"># Base de suscriptores (cambia cientos de veces al día): una fila por línea</span>
+<span class="ln">OLT-NORTE-1 xpon 0/5/3:1    Elena Paredes   PLAN-200   activo</span>
+<span class="ln">OLT-NORTE-1 xpon 0/5/3:5    Carmen Díaz     PLAN-500   activo</span>
+<span class="ln">OLT-NORTE-1 xpon 0/5/0:27   Marcos Ibáñez   PLAN-500   suspendido</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Cuando una de esas filas cambia, el cambio llega a la sesión por uno de dos caminos. Si la casa todavía no tiene sesión, la recibe la próxima vez que se conecta, en la respuesta de RADIUS. Si ya está conectada, un CoA le cambia el perfil en caliente. En los dos casos, el equipo sigue con la misma configuración que tenía por la mañana.</p><p>Estos cambios tienen las características opuestas a los anteriores. <b>Afectan a un solo cliente</b>, así que un error molesta a una casa y no a una región. <b>Los decide el negocio</b>, no la red: el sistema de cobranza decide suspender, el cliente decide subir de plan. Y <b>tienen que llegar en segundos</b>: quien paga a medianoche quiere navegar a medianoche. El programa que los maneja tiene que ser rápido, aguantar muchos pedidos a la vez y no perder ni duplicar ninguna orden.</p><p>Pon a prueba la diferencia con un mes real.</p></div><div class="lab" id="01-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>¿Equipo o sesión?</h3></div><p class="hint">Llegan veinte cambios de un mes de Fibra Ejemplo, de abrir un pool a cortar a un moroso. Decide para cada uno si se hace en la configuración del BNG o en RADIUS y la sesión. Después aprieta «Revisar» y mira qué sistema lo ejecuta en verdad y cuántas veces al mes ocurre cada cambio.</p><style>
+[id="01-lab-1"] .a1a-lista{display:grid;gap:6px;margin:0;padding:0;list-style:none}
+[id="01-lab-1"] .a1a-item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+[id="01-lab-1"] .a1a-item p{font:500 .9rem var(--f-display);margin:0}
+[id="01-lab-1"] .a1a-item .btns button{padding:5px 9px;font-size:.8rem}
+[id="01-lab-1"] .a1a-res{grid-column:1/-1;font:400 .84rem var(--f-display);color:var(--muted)}
+[id="01-lab-1"] .a1a-res b.ok{color:var(--good)}
+[id="01-lab-1"] .a1a-res b.mal{color:var(--warm)}
+[id="01-lab-1"] .a1a-item.ok{border-color:var(--good)}
+[id="01-lab-1"] .a1a-item.mal{border-color:var(--warm)}
+[id="01-lab-1"] svg{width:100%;min-width:520px;height:auto;display:block;background:var(--card);border-radius:8px;font-family:var(--f-display)}
+[id="01-lab-1"] svg .tx{fill:var(--muted);font-size:11px}
+[id="01-lab-1"] svg .tv{fill:var(--ink);font-size:11px}
+[id="01-lab-1"] svg .eje{stroke:var(--line);stroke-width:1}
+[id="01-lab-1"] svg .ses{fill:var(--c-apl)}
+[id="01-lab-1"] svg .cfg{fill:var(--c-red)}
+@media (max-width:560px){[id="01-lab-1"] .a1a-item{grid-template-columns:minmax(0,1fr)}}
+</style>
+<div class="btns">
+  <button type="button" id="a1a-revisar" class="primary">Revisar</button>
+  <button type="button" id="a1a-limpiar">Empezar de nuevo</button>
+  <button type="button" id="a1a-mostrar">Mostrar las respuestas</button>
+</div>
+<ul class="a1a-lista" id="a1a-lista"></ul>
+<div class="lab-desliza" style="overflow-x:auto" hidden id="a1a-graf-caja"><svg id="a1a-graf" viewBox="0 0 640 460" role="img" aria-label="Veces al mes que ocurre cada cambio, en escala logarítmica, coloreado según el sistema que lo ejecuta"></svg></div>
+<div class="legend" hidden id="a1a-ley"><span><i style="background:var(--c-apl)"></i>RADIUS y la sesión</span><span><i style="background:var(--c-red)"></i>Configuración del BNG</span></div>
+<div class="readout texto" id="a1a-out" aria-live="polite"></div>
+<p class="hint">Las frecuencias son de ejemplo para toda la red de Fibra Ejemplo, con unos cien mil clientes y ocho pares de BNG.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Mira dónde guarda un servidor RADIUS los datos de cada cliente</h3></div><p>FreeRADIUS, el servidor RADIUS de código abierto más usado, publica el esquema de su base de datos en GitHub. Vas a descargarlo y listar sus tablas. Solo lees un archivo público: no te conectas a ningún equipo.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -s https://raw.githubusercontent.com/FreeRADIUS/freeradius-server/v3.2.x/raddb/mods-config/sql/main/sqlite/schema.sql | Select-String 'CREATE TABLE'</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -s https://raw.githubusercontent.com/FreeRADIUS/freeradius-server/v3.2.x/raddb/mods-config/sql/main/sqlite/schema.sql | Select-String -Context 0,6 'EXISTS radreply'</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -s https://raw.githubusercontent.com/FreeRADIUS/freeradius-server/v3.2.x/raddb/mods-config/sql/main/sqlite/schema.sql | grep 'CREATE TABLE'</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s https://raw.githubusercontent.com/FreeRADIUS/freeradius-server/v3.2.x/raddb/mods-config/sql/main/sqlite/schema.sql | grep -A 6 'EXISTS radreply'</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la primera salida, anota el nombre de cada tabla.</span></li><li><span>En la segunda, mira las columnas de <code>radreply</code>: <code>username</code>, <code>attribute</code>, <code>op</code> y <code>value</code>.</span></li></ol><p><b>Qué observar:</b> casi todas las tablas guardan cosas de clientes o de sesiones: <code>radcheck</code> y <code>radreply</code> (qué se comprueba y qué se responde a cada usuario), <code>radgroupcheck</code>, <code>radgroupreply</code> y <code>radusergroup</code> (los planes como grupos), <code>radacct</code> (la contabilidad de cada sesión) y <code>radpostauth</code> (cada respuesta dada). Solo dos hablan de equipos: <code>nas</code>, la lista de BNG que pueden preguntar, y <code>nasreload</code>, que anota cuándo se reinició cada uno. Las filas de clientes cambian todo el día; la tabla <code>nas</code> cambia cuando se agrega un BNG o se rota su secreto. Es la misma división de este capítulo, escrita en tablas. El capítulo <a href="06-freeradius-por-dentro.html">FreeRADIUS por dentro</a> las usa una por una.</p></div></section>
+<section><h2>El contraste con la OLT</h2><div class="prose"><p>Para quien viene del lado de la fibra, esto es raro. En la <b>OLT</b> (<i>Optical Line Terminal</i>, terminal de línea óptica), el equipo de la central que atiende las fibras del barrio, dar de alta a un cliente <b>es</b> cambiar la configuración: hay que escribirle al equipo que la ONT con tal número de serie, en tal puerto, existe y tiene tal perfil. Cada alta, cada baja y cada cambio de equipo es un comando en la consola de la OLT, y cada marca de OLT tiene sus propios comandos. Por eso existen los gestores de OLT, programas que hablan con cada marca y llevan el inventario de lo que debería estar configurado en cada equipo; el curso <a href="https://aaramirez.github.io/gestores-de-olt/temario.html" target="_blank" rel="noopener">Gestores de OLT</a> construye uno.</p><p>En el BNG, el trabajo diario está en otro lado. El equipo no necesita saber quién es Elena antes de que Elena se conecte: lo pregunta en ese momento. No hay una «lista de clientes» en la configuración del BNG que haya que mantener al día, y por eso no hace falta un programa que le escriba al equipo cada vez que alguien paga.</p></div><figure class="fig fig-comparacion" id="01-diagrama-4"><div class="lienzo"><svg viewBox="0 0 960 500" style="min-width:760px" role="img" aria-label="Dónde cae el cambio diario, OLT contra BNG, con el mismo ejemplo: el alta de la casa 240. En la columna de la OLT, el alta baja del OSS al gestor de OLT, que escribe el comando ont add 0/5/3 9 sn EJMP0003A0F1 profile hogar-500 en la configuración de la OLT-NORTE-1, que crece una línea por cliente. En la columna del BNG, el alta baja al servicio de órdenes, que escribe una fila en la base de suscriptores; la configuración de BNG-NORTE-1 no cambia y la sesión recibe su perfil de RADIUS al conectarse. Abajo, barras de escrituras en el equipo por año: miles en la OLT, un puñado en el BNG.">
+  <defs>
+    <marker id="a14-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" class="fl-muted"/></marker>
+  </defs>
+  <text x="240" y="26" text-anchor="middle" class="t t-xs t-b t-m">EN LA OLT</text>
+  <text x="720" y="26" text-anchor="middle" class="t t-xs t-b t-m">EN EL BNG</text>
+  <line x1="480" y1="16" x2="480" y2="390" class="ln ln-d"/>
+
+  
+  <rect x="120" y="40" width="240" height="44" rx="8" class="d-sis"/>
+  <text x="240" y="67" text-anchor="middle" class="t t-b">Alta de la casa 240</text>
+  <line x1="240" y1="84" x2="240" y2="106" class="ln" style="stroke-width:2" marker-end="url(#a14-fl)"/>
+  <rect x="120" y="108" width="240" height="44" rx="8" class="caja"/>
+  <text x="240" y="135" text-anchor="middle" class="t t-b">Gestor de OLT</text>
+  <line x1="240" y1="152" x2="240" y2="174" class="ln" style="stroke-width:2" marker-end="url(#a14-fl)"/>
+  <text x="250" y="168" class="t t-s t-m">escribe en el equipo</text>
+  <rect x="40" y="176" width="400" height="150" rx="8" class="c-fis"/>
+  <text x="56" y="198" class="t t-b">Configuración de la <tspan class="t-mono">OLT-NORTE-1</tspan></text>
+  <text x="56" y="224" class="t t-s t-mono t-m">ont add 0/5/3 1 sn EJMP0001A2B3 …</text>
+  <text x="56" y="244" class="t t-s t-mono t-m">ont add 0/5/3 5 sn EJMP0002D214 …</text>
+  <text x="56" y="264" class="t t-s t-mono t-m">…</text>
+  <rect x="50" y="274" width="380" height="24" rx="4" class="caja"/>
+  <text x="58" y="291" class="t t-s t-mono t-b">ont add 0/5/3 9 sn EJMP0003A0F1 profile hogar-500</text>
+  <text x="56" y="316" class="t t-s k-fis">+1 línea por cada cliente</text>
+
+  
+  <rect x="600" y="40" width="240" height="44" rx="8" class="d-sis"/>
+  <text x="720" y="67" text-anchor="middle" class="t t-b">Alta de la casa 240</text>
+  <line x1="720" y1="84" x2="720" y2="106" class="ln" style="stroke-width:2" marker-end="url(#a14-fl)"/>
+  <rect x="600" y="108" width="240" height="44" rx="8" class="caja"/>
+  <text x="720" y="135" text-anchor="middle" class="t t-b">Servicio de órdenes</text>
+  <line x1="720" y1="152" x2="720" y2="174" class="ln" style="stroke-width:2" marker-end="url(#a14-fl)"/>
+  <text x="730" y="168" class="t t-s t-m">escribe en la base</text>
+  <rect x="520" y="176" width="400" height="66" rx="8" class="c-apl"/>
+  <text x="536" y="198" class="t t-b">Base de suscriptores</text>
+  <text x="536" y="224" class="t t-s t-mono">OLT-NORTE-1 xpon 0/5/3:9 · PLAN-500 · activo</text>
+  <rect x="520" y="256" width="400" height="70" rx="8" class="c-red"/>
+  <text x="536" y="278" class="t t-b">Configuración de <tspan class="t-mono">BNG-NORTE-1</tspan></text>
+  <text x="536" y="300" class="t t-s">sin cambios: el perfil PLAN-500 ya existe;</text>
+  <text x="536" y="316" class="t t-s">la sesión lo recibe de RADIUS al conectarse</text>
+
+  
+  <text x="40" y="372" class="t t-xs t-b t-m">ESCRITURAS EN EL EQUIPO POR AÑO</text>
+  <rect x="40" y="384" width="400" height="22" rx="4" class="c-fis"/>
+  <text x="40" y="426" class="t t-s">una por cada alta, baja o cambio de ONT: miles</text>
+  <rect x="520" y="384" width="22" height="22" rx="4" class="c-red"/>
+  <text x="552" y="400" class="t t-s">un puñado: pools, perfiles, secretos</text>
+  <text x="480" y="470" text-anchor="middle" class="t t-s t-m">La OLT necesita conocer cada ONT para dejarla pasar; el BNG pregunta quién es cada casa cuando se conecta.</text>
+</svg></div><figcaption><b>Dónde cae el cambio diario: OLT contra BNG.</b> Dos columnas, cada una con el mismo cambio de arriba abajo: el alta de una casa. A la izquierda, la OLT: el alta baja desde el OSS al gestor de OLT, que escribe un comando en la configuración del equipo; la configuración crece una línea por cliente. A la derecha, el BNG: el alta baja desde el servicio de órdenes a una fila de la base de suscriptores; la configuración del BNG no cambia, y la sesión recibe su perfil de RADIUS cuando la casa se conecta. Debajo, una barra por columna con cuántas veces al año se escribe en el equipo: una por cada alta, baja o cambio en la OLT; un puñado por año en el BNG.</figcaption></figure><div class="prose"><p>Hay un caso en que el mismo cambio toca los dos equipos, y conviene tenerlo claro desde ya: el cambio de plan. Cuando Elena sube a 500 Mbps, el servicio de órdenes cambia su fila en la base y manda un CoA al BNG, que aplica la velocidad nueva. Pero también le pide al gestor de OLT que cambie el perfil de la línea, de <code>LINEA-200</code> a <code>LINEA-500</code>, para que el techo de la casa en la fibra compartida sea un poco más alto que su plan. Son dos órdenes a dos sistemas distintos, con dos ritmos y dos dueños. El capítulo <a href="08-el-servicio-de-ordenes.html">El servicio de órdenes</a> las coordina.</p></div></section>
+<section><h2>Fibra Ejemplo y el barrio Las Acacias</h2><div class="prose"><p>El ejemplo del curso es el mismo de los cursos de BNG, OLT y ONT. <b>Fibra Ejemplo</b> es un operador ficticio con unos cien mil clientes de fibra en tres ciudades, con ocho centrales. La central Norte atiende, entre otros, al barrio <b>Las Acacias</b>: 512 casas en 32 manzanas de 16 casas. El primer año se conecta el 40 %, unas 205 casas, y al tercero se espera llegar al 60 %, unas 307.</p><p>Lo que necesitas saber del barrio para este curso es poco y está siempre en el mismo lugar:</p><ul><li><b>La línea de cada casa.</b> Las casas llegan por la <code>OLT-NORTE-1</code>, tarjeta 5, y hablan <b>IPoE</b>. No tienen usuario ni clave: el BNG las reconoce por la línea, y en RADIUS la cuenta de cada casa es su identificador de línea, <code>OLT-NORTE-1 xpon 0/5/3:N</code>, donde <code>0/5/3</code> es el puerto y <code>N</code> el número de la ONT. Hacia el BNG, todo el barrio viaja en la S-VLAN 2010 y cada casa en su C-VLAN, 1300 más el número de su ONT.</li><li><b>Dos BNG en espejo.</b> <code>BNG-NORTE-1</code> es el principal y <code>BNG-NORTE-2</code> el respaldo; el segundo tiene copiadas las sesiones del primero y las toma si el primero cae.</li><li><b>Dos servidores RADIUS.</b> <code>radius-1</code> y <code>radius-2</code>, con la misma base de suscriptores. Cada BNG tiene su propio secreto compartido con ellos, nunca el mismo.</li><li><b>Las direcciones.</b> Las casas reciben una dirección del pool <code>100.64.12.0/22</code>, que es privada y sale a Internet por CGNAT; las que contratan IP fija la reciben de <code>198.51.100.0/25</code>.</li><li><b>Dos planes.</b> El catálogo de Fibra Ejemplo tiene Hogar 200, Hogar 500 y Hogar 1000, pero en Las Acacias se venden los dos primeros, con los perfiles <code>PLAN-200</code> y <code>PLAN-500</code>. El tercer perfil del BNG es <code>SUSPENDIDO</code>.</li></ul><p>Y cuatro clientes que vas a ver una y otra vez:</p><div class="tbl"><table><thead><tr><th>Cliente</th><th>Casa y línea</th><th>Qué le pasa en el curso</th></tr></thead><tbody><tr><td>Elena Paredes</td><td>Casa 14, <code>OLT-NORTE-1 xpon 0/5/3:1</code>, dirección <code>100.64.12.37</code></td><td>Sube de 200 a 500 Mbps con un CoA (orden <code>OS-80455</code>)</td></tr><tr><td>Carmen Díaz</td><td>Casa 214, <code>OLT-NORTE-1 xpon 0/5/3:5</code>, dirección <code>100.64.12.142</code></td><td>Tiene Hogar 500 + Voz: el ejemplo de cliente al día</td></tr><tr><td>Ana Torres</td><td>Casa 52, vecina de Elena</td><td>También sube de plan con un CoA</td></tr><tr><td>Marcos Ibáñez</td><td>Casa 37, <code>OLT-NORTE-1 xpon 0/5/0:27</code></td><td>Queda suspendido por una factura vencida y vuelve al pagar</td></tr></tbody></table></div><p>El equipo que construye el software también es pequeño. <b>Ramiro</b> es el desarrollador líder del servicio de órdenes y del servidor RADIUS. <b>Noelia</b> es la ingeniera de red dueña de la configuración de los BNG. A veces aparecen <b>Valentina</b>, la líder técnica del gestor de OLT, cuando una orden necesita a los dos sistemas, e <b>Irene</b>, de seguridad, que pregunta quién puede mandar un CoA. Y <b>Rodrigo</b>, el ingeniero de guardia del NOC, es el que recibe la llamada cuando algo de esto falla de madrugada.</p><p>Ahora mira qué pasa con los dos ritmos cuando el operador crece.</p></div><div class="lab" id="01-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>El reloj de cambios</h3></div><p class="hint">Mueve el número de clientes, de las 205 casas de Las Acacias a los cien mil de Fibra Ejemplo, y el porcentaje que cae en mora cada mes. Mira cómo crecen los cambios por sesión frente a los cambios de configuración del BNG, por mes y por día.</p><style>
+[id="01-lab-2"] svg{width:100%;min-width:520px;height:auto;display:block;background:var(--card);border-radius:8px;font-family:var(--f-display)}
+[id="01-lab-2"] svg .tx{fill:var(--muted);font-size:11px}
+[id="01-lab-2"] svg .tv{fill:var(--ink);font:700 12px var(--f-mono)}
+[id="01-lab-2"] svg .eje{stroke:var(--line);stroke-width:1}
+[id="01-lab-2"] svg .lses{stroke:var(--c-apl);stroke-width:2.5;fill:none}
+[id="01-lab-2"] svg .lcfg{stroke:var(--c-red);stroke-width:2.5;fill:none}
+[id="01-lab-2"] svg .pses{fill:var(--c-apl)}
+[id="01-lab-2"] svg .pcfg{fill:var(--c-red)}
+[id="01-lab-2"] svg .marca{stroke:var(--ink);stroke-width:1;stroke-dasharray:3 3}
+</style>
+<div class="ctls">
+  <label class="ctl">Clientes <output id="a1b-nv">205</output><input type="range" id="a1b-n" min="0" max="8" step="1" value="0" aria-label="Número de clientes"></label>
+  <label class="ctl">Clientes en mora cada mes <output id="a1b-mv">6 %</output><input type="range" id="a1b-m" min="1" max="15" step="1" value="6" aria-label="Porcentaje de clientes que caen en mora cada mes"></label>
+  <label class="ctl">Minutos por cambio hecho a mano <output id="a1b-tv">5 min</output><input type="range" id="a1b-t" min="1" max="15" step="1" value="5" aria-label="Minutos que toma cada cambio hecho a mano"></label>
+</div>
+<div class="lab-desliza" style="overflow-x:auto"><svg id="a1b-g" viewBox="0 0 620 300" role="img" aria-label="Cambios por mes según el número de clientes: los cambios por sesión crecen en línea recta y los de configuración del BNG, por escalones"></svg></div>
+<div class="legend"><span><i style="background:var(--c-apl)"></i>Cambios por sesión al mes (RADIUS y CoA)</span><span><i style="background:var(--c-red)"></i>Cambios de configuración del BNG al mes</span></div>
+<div class="readout texto" id="a1b-out" aria-live="polite"></div>
+<p class="hint">Modelo de ejemplo: altas 1,2 %, bajas 0,8 % y cambios de plan 1,5 % de los clientes por mes; vuelve a pagar el 92 % de los que caen en mora. La configuración suma unos 12 cambios al año por cada par de BNG (uno cada 25 000 clientes) y uno por cada 5 000 clientes nuevos (pools y barrios).</p></div><div class="prose"><p>Lo que muestra el reloj es la razón de ser del curso. Los cambios de configuración crecen <b>por escalones</b>: un barrio nuevo, un pool nuevo, un BNG nuevo. Los cambios por sesión crecen <b>en línea recta con los clientes</b>. Con 205 casas, alguien podría cortar y reconectar a mano. Con cien mil, son miles de órdenes al mes, y a mano no hay forma.</p></div></section>
+<section><h2>Lo que se construye en este curso: dos programas con ritmos distintos</h2><div class="prose"><p>El curso construye, en Python, dos programas que comparten poco más que el equipo al que le hablan.</p><p><b>El programa de las sesiones</b> decide, cada vez que una casa se conecta, qué le toca, y empuja cada orden del negocio a la sesión abierta. Tiene tres piezas: el <b>servidor RADIUS</b> con su base de suscriptores, que contesta a los BNG; la <b>capa de traducción</b>, que convierte un plan abstracto («Hogar 500») en los atributos que entiende cada marca de BNG; y el <b>servicio de órdenes</b>, que recibe «cortar», «reconectar» o «cambiar de plan» del BSS, actualiza la base y manda el CoA. Es rápido, siempre está encendido y su peor día es la noche en que vuelve la luz y todas las casas se conectan a la vez. Lo construyen las partes 2 y 3 del curso.</p><p><b>El programa de la configuración</b> describe cada BNG en archivos de datos, genera su configuración con plantillas, muestra qué va a cambiar antes de cambiarlo, la lleva al equipo con un protocolo que se puede deshacer y avisa si alguien cambió algo a mano. Es lento a propósito, se usa unas pocas veces al año y su peor día es el de un cambio mal revisado. Lo construye la parte 4.</p><div class="tbl"><table><thead><tr><th></th><th>Programa de las sesiones</th><th>Programa de la configuración</th></tr></thead><tbody><tr><td>Qué cambia</td><td>A quién se le aplica cada perfil</td><td>Qué perfiles, pools e interfaces existen</td></tr><tr><td>Cuántas veces</td><td>Cientos por día</td><td>Unas pocas por año</td></tr><tr><td>Quién decide</td><td>El negocio: cobranza, ventas, el cliente</td><td>La red: Noelia, con revisión</td></tr><tr><td>Qué tiene que ser</td><td>Rápido, disponible, sin perder ni duplicar órdenes</td><td>Seguro, revisado, reversible</td></tr><tr><td>Cómo llega al BNG</td><td>RADIUS al abrir la sesión y CoA con la sesión abierta</td><td>Un despliegue por etapas con NETCONF</td></tr><tr><td>En el código de ejemplo</td><td><code>radius_servidor/</code>, <code>servicio_ordenes/</code></td><td><code>config_bng/</code></td></tr></tbody></table></div></div><figure class="fig fig-comparacion" id="01-diagrama-5"><div class="lienzo"><svg viewBox="0 0 960 360" style="min-width:760px" role="img" aria-label="Dos ritmos en un mismo año, de enero a diciembre. Arriba, la configuración de BNG-NORTE-1: once marcas sueltas, entre ellas un pool nuevo, un ajuste del perfil PLAN-500, la rotación de un secreto y una versión de software; en total once cambios, que decide Noelia. Abajo, las órdenes a sesiones de la región Norte: una curva de órdenes por día que nunca baja a cero, con un pico al comienzo de cada mes cuando vencen las facturas; en total unas 23 000 órdenes, que decide el negocio.">
+  
+  <g class="t t-xs t-m" text-anchor="middle">
+    <text x="85" y="330">ENE</text><text x="145" y="330">FEB</text><text x="205" y="330">MAR</text><text x="265" y="330">ABR</text><text x="325" y="330">MAY</text><text x="385" y="330">JUN</text><text x="445" y="330">JUL</text><text x="505" y="330">AGO</text><text x="565" y="330">SEP</text><text x="625" y="330">OCT</text><text x="685" y="330">NOV</text><text x="745" y="330">DIC</text>
+  </g>
+  <g class="ln" >
+    <line x1="55" y1="300" x2="55" y2="310"/><line x1="115" y1="300" x2="115" y2="310"/><line x1="175" y1="300" x2="175" y2="310"/><line x1="235" y1="300" x2="235" y2="310"/><line x1="295" y1="300" x2="295" y2="310"/><line x1="355" y1="300" x2="355" y2="310"/><line x1="415" y1="300" x2="415" y2="310"/><line x1="475" y1="300" x2="475" y2="310"/><line x1="535" y1="300" x2="535" y2="310"/><line x1="595" y1="300" x2="595" y2="310"/><line x1="655" y1="300" x2="655" y2="310"/><line x1="715" y1="300" x2="715" y2="310"/><line x1="775" y1="300" x2="775" y2="310"/>
+  </g>
+
+  
+  <text x="55" y="28" class="t t-xs t-b k-red">CONFIGURACIÓN DE BNG-NORTE-1</text>
+  <line x1="55" y1="120" x2="775" y2="120" class="ln s-red" style="stroke-width:2"/>
+  <g class="s-red" style="stroke-width:4">
+    <line x1="72" y1="104" x2="72" y2="136"/><line x1="150" y1="104" x2="150" y2="136"/><line x1="214" y1="104" x2="214" y2="136"/><line x1="278" y1="104" x2="278" y2="136"/><line x1="331" y1="104" x2="331" y2="136"/><line x1="402" y1="104" x2="402" y2="136"/><line x1="468" y1="104" x2="468" y2="136"/><line x1="540" y1="104" x2="540" y2="136"/><line x1="598" y1="104" x2="598" y2="136"/><line x1="662" y1="104" x2="662" y2="136"/><line x1="742" y1="104" x2="742" y2="136"/>
+  </g>
+  <g class="t t-s">
+    <text x="72" y="94">rotar secreto</text>
+    <text x="150" y="156">ajuste de PLAN-500</text>
+    <text x="278" y="94">pool nuevo</text>
+    <text x="402" y="156">versión de software</text>
+    <text x="540" y="94">S-VLAN de un barrio</text>
+    <text x="662" y="156">rotar secreto</text>
+  </g>
+  <text x="800" y="114" class="t t-b">11 cambios</text>
+  <text x="800" y="132" class="t t-s t-m">decide Noelia</text>
+
+  
+  <text x="55" y="196" class="t t-xs t-b k-apl">ÓRDENES A SESIONES DE LA REGIÓN NORTE (POR DÍA)</text>
+  <line x1="55" y1="300" x2="775" y2="300" class="ln"/>
+  <path class="c-apl" style="stroke-width:1.2" d="M55 300 L55 226 L60 236 L66 262 L75 272 L90 276 L105 278 L115 280 L115 224 L120 236 L126 262 L135 272 L150 276 L165 278 L175 280 L175 226 L180 236 L186 262 L195 272 L210 276 L225 278 L235 280 L235 222 L240 236 L246 262 L255 272 L270 276 L285 278 L295 280 L295 226 L300 236 L306 262 L315 272 L330 276 L345 278 L355 280 L355 224 L360 236 L366 262 L375 272 L390 276 L405 278 L415 280 L415 228 L420 238 L426 262 L435 272 L450 276 L465 278 L475 280 L475 226 L480 236 L486 262 L495 272 L510 276 L525 278 L535 280 L535 222 L540 236 L546 262 L555 272 L570 276 L585 278 L595 280 L595 224 L600 236 L606 262 L615 272 L630 276 L645 278 L655 280 L655 226 L660 236 L666 262 L675 272 L690 276 L705 278 L715 280 L715 220 L720 236 L726 262 L735 272 L750 276 L765 278 L775 280 L775 300 Z"/>
+  <text x="120" y="216" class="t t-s k-apl">vencen las facturas: cortes</text>
+  <text x="800" y="252" class="t t-b">unas 23 000</text>
+  <text x="800" y="270" class="t t-s t-m">decide el negocio</text>
+  <text x="800" y="286" class="t t-s t-m">(cobranza, ventas, clientes)</text>
+</svg></div><figcaption><b>Dos ritmos en un mismo año.</b> Dos líneas de tiempo, de enero a diciembre, una encima de la otra. Arriba, la configuración de <code>BNG-NORTE-1</code>: once marcas sueltas, cada una con su etiqueta (pool nuevo, ajuste de perfil, rotación de secreto, versión de software). Abajo, las órdenes a sesiones de la región Norte, como una curva de órdenes por día que nunca baja a cero y sube en un pico al principio de cada mes, cuando vencen las facturas y llegan los cortes y las reconexiones. A la derecha de cada línea, el total del año y quién lo decide.</figcaption></figure><div class="prose"><p>Los dos programas se prueban sin tocar la red. El proyecto de ejemplo del curso trae un <b>BNG simulado</b> que abre las sesiones de las 205 casas con servicio de la central Norte (las de Las Acacias y unas cuentas PPPoE), pregunta a RADIUS, manda contabilidad, escucha CoA y acepta configuración por NETCONF. Todo corre en tu computadora, en <code>127.0.0.1</code>.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Descarga el proyecto de ejemplo y reconoce sus dos programas</h3></div><p>Vas a bajar el proyecto que acompaña al curso y mirar sus carpetas. No hace falta instalar nada todavía: solo descomprimir y listar.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>Invoke-WebRequest https://aaramirez.github.io/automatizacion-del-bng/politicas-bng-ejemplo.zip -OutFile politicas-bng-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>Expand-Archive politicas-bng-ejemplo.zip -DestinationPath .</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>Get-ChildItem politicas-bng-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>Get-ChildItem politicas-bng-ejemplo\radius_servidor, politicas-bng-ejemplo\config_bng</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -LO https://aaramirez.github.io/automatizacion-del-bng/politicas-bng-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>unzip politicas-bng-ejemplo.zip</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>ls politicas-bng-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>ls politicas-bng-ejemplo/radius_servidor politicas-bng-ejemplo/config_bng</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la lista de carpetas, separa las que pertenecen al programa de las sesiones (<code>radius_servidor</code>, <code>servicio_ordenes</code>) de las del programa de la configuración (<code>config_bng</code>).</span></li><li><span>Ubica las piezas de apoyo, que no son ninguno de los dos programas: <code>bng_simulado</code>, <code>herramientas</code>, <code>diccionarios</code> y <code>tests</code>.</span></li><li><span>Abre el <code>README.md</code>: tiene una sección por capítulo con su práctica.</span></li></ol><p><b>Qué observar:</b> en <code>radius_servidor</code> hay archivos como <code>base.py</code>, <code>planes.py</code> y <code>estados.py</code>, que hablan de clientes, planes y estados del servicio; en <code>config_bng</code> hay datos en YAML y plantillas por marca, que hablan del equipo. Ningún archivo de un lado necesita al otro: comparten el BNG simulado al que le hablan, nada más. Si el enlace no responde, el proyecto todavía se está publicando; vuelve a intentarlo más adelante.</p></div><div class="caso"><b>Un caso real</b><p>Un operador FTTH de la región, que había crecido rápido, manejaba los cortes por falta de pago con una lista de comandos que alguien del NOC pegaba en la consola de cada BNG al principio de cada mes: una línea por cliente, que lo cambiaba a un perfil restringido. Funcionaba con unos pocos miles de clientes. Con más, el trabajo tomaba días, la configuración de los equipos crecía con cada moroso, nadie se acordaba de sacar a los que ya habían pagado y una tarde, un comando pegado en el equipo equivocado dejó con el perfil restringido a un barrio entero que estaba al día. La salida fue mover la decisión a RADIUS: el estado de cada cliente pasó a una base de datos y los cambios a CoA, y la configuración de los BNG volvió a describir solo perfiles y pools. La lección: si la configuración de un equipo crece con la cantidad de clientes, algo que debería vivir en datos está viviendo en el equipo.</p></div><div class="ml"><b>En la práctica</b><p>Una pregunta ordena cualquier pedido nuevo que llegue al equipo de red o de sistemas: <b>¿esto cambia para un cliente o para todos?</b> Si es para uno, como «a este cliente súbanle el plan» o «este pagó, reconéctenlo», no se toca el BNG: se cambia su fila en la base y, si está conectado, se le manda un CoA. Si es para todos, como «el plan de 500 ahora tiene más ráfaga» o «hace falta un pool más grande en Las Acacias», es un cambio de configuración, con revisión y ventana. Mezclar las dos cosas, por ejemplo crear un perfil especial para un cliente en el equipo, es el primer paso hacia una configuración que nadie entiende.</p></div><div class="prose"><p>La idea que se llevan Noelia y Ramiro de su conversación del lunes es la que ordena el resto del curso: <b>lo que cambia por cliente no se escribe en la configuración del equipo: se decide en RADIUS y se aplica a la sesión.</b></p></div><div class="quiz"><h3>Pruébate</h3><details><summary>¿Por qué RADIUS le manda al BNG el nombre del perfil (<code>PLAN-200</code>) y no las velocidades?</summary><p>Porque el perfil ya está definido en la configuración del BNG: si el producto cambia, se cambia una vez en el equipo y no en la ficha de cada cliente. RADIUS solo dice qué perfil le toca a cada sesión.</p></details><details><summary>De estos cambios, ¿cuáles tocan la configuración del BNG: cortar a un moroso, agregar un pool para Las Acacias, subir a Elena a 500 Mbps, rotar el secreto RADIUS?</summary><p>Agregar el pool y rotar el secreto. Cortar al moroso y subir a Elena cambian su fila en la base y su sesión, con un CoA si está conectada, sin tocar la configuración.</p></details><details><summary>¿Por qué el programa de la configuración puede ser lento y el de las sesiones no?</summary><p>Porque la configuración cambia pocas veces al año, afecta a muchos clientes y se aplica en una ventana, así que importa más que sea segura y reversible que rápida. Las órdenes a sesiones son cientos por día, de un cliente cada una, y tienen que llegar en segundos.</p></details><details><summary>En la OLT, cada alta es un comando en el equipo; en el BNG, no. ¿Por qué?</summary><p>Porque la OLT necesita tener configurada cada ONT para dejarla pasar, mientras que el BNG pregunta a RADIUS quién es cada casa en el momento en que se conecta. La lista de clientes vive en la base de suscriptores, no en el BNG.</p></details><details><summary>Un cliente de Las Acacias se conecta por IPoE. ¿Qué usa RADIUS como su cuenta?</summary><p>Su identificador de línea, del tipo <code>OLT-NORTE-1 xpon 0/5/3:N</code>, que la OLT agrega al pedido de la casa. No hay usuario ni clave.</p></details></div><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es el espejo de sesiones entre dos BNG y qué información tiene que copiar uno al otro para que el cliente no note la falla?<small>Pista: busca «BNG session redundancy stateful failover».</small></li><li>¿Por qué el pool de Las Acacias usa direcciones de <code>100.64.0.0/10</code> y qué dice la norma que reservó ese bloque?<small>Pista: busca «<a href="https://www.rfc-editor.org/rfc/rfc6598" target="_blank" rel="noopener">RFC 6598</a> shared address space».</small></li><li>¿Qué es una ventana de mantenimiento y cómo deciden los operadores en qué horario hacerla?<small>Pista: busca «maintenance window telecom change management».</small></li><li>¿Qué diferencia hay entre «infraestructura como código» y «configuración como código», y de dónde vienen esas ideas?<small>Pista: busca «infrastructure as code network automation».</small></li><li>¿Qué obligaciones legales tiene un operador sobre los registros de CGNAT en tu país?<small>Pista: busca «retención de datos CGNAT» y el nombre de tu regulador.</small></li></ol></div><div class="vids"><span>Para saber más</span><a class="vid" href="https://aaramirez.github.io/bng/temario.html" target="_blank" rel="noopener">BNG: la puerta de banda ancha, el curso que explica el equipo <small>curso</small></a><a class="vid" href="https://aaramirez.github.io/bng/01-que-es-un-bng.html" target="_blank" rel="noopener">Qué es un BNG, capítulo 1 del curso BNG <small>lectura</small></a><a class="vid" href="https://aaramirez.github.io/gestores-de-olt/temario.html" target="_blank" rel="noopener">Gestores de OLT: el software del otro lado de la fibra <small>curso</small></a><a class="vid" href="https://aaramirez.github.io/telco/20-aaa-y-radius.html" target="_blank" rel="noopener">AAA y RADIUS, capítulo 20 de Cómo funciona un telco <small>lectura</small></a><a class="vid" href="https://www.rfc-editor.org/rfc/rfc2865" target="_blank" rel="noopener">RFC 2865: Remote Authentication Dial In User Service (inglés) <small>norma</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const C=[
+    ['Cortar a un cliente con la factura vencida','ses',6000,'Una fila pasa a «suspendido» y un CoA aplica el perfil SUSPENDIDO a la sesión abierta.'],
+    ['Abrir un pool para la segunda etapa de Las Acacias','cfg',0.5,'El pool tiene que existir en el BNG antes de que RADIUS lo nombre: es configuración.'],
+    ['Reconectar a un cliente que pagó','ses',5500,'La fila vuelve a «activo» y un CoA devuelve el perfil del plan.'],
+    ['Subir a una clienta de 200 a 500 Mbps','ses',1500,'El perfil PLAN-500 ya existe: solo cambia a quién se le aplica. Fila nueva y CoA.'],
+    ['Cambiar la ráfaga del perfil PLAN-500','cfg',0.2,'Cambia lo que significa PLAN-500 para todos: configuración, con revisión.'],
+    ['Dar de alta una casa nueva de Las Acacias','ses',1200,'En el BNG es una fila en la base: la sesión recibe su perfil al conectarse. En la OLT, en cambio, sí hay que configurar la ONT.'],
+    ['Activar CGNAT en un BNG nuevo','cfg',0.1,'Cómo se comparten las direcciones públicas es configuración del equipo.'],
+    ['Mostrar una vez el aviso «tu factura vence mañana»','ses',8000,'Un atributo de redirección de una sola vez en la sesión del cliente, por CoA.'],
+    ['Rotar el secreto RADIUS de un BNG','cfg',1.3,'El secreto vive en la configuración del BNG y en la tabla de clientes del servidor.'],
+    ['Dar de baja una línea','ses',800,'La fila pasa a «baja» y un Disconnect cierra la sesión: el próximo pedido se rechaza.'],
+    ['Agregar la S-VLAN de un barrio nuevo','cfg',2,'Una interfaz nueva en el BNG: configuración.'],
+    ['Recargar 30 días de prepago','ses',900,'Cambia la vigencia en la base y un CoA actualiza el tiempo de la sesión.'],
+    ['Crear el perfil PLAN-1000 para un lanzamiento','cfg',0.1,'El perfil nuevo tiene que existir en cada BNG antes de venderlo.'],
+    ['Asignar una IP fija a una pyme','ses',20,'La dirección sale de 198.51.100.0/25 y viaja en Framed-IP-Address; el pool de fijas ya está configurado. Pide una sesión nueva.'],
+    ['Agregar un banco a la lista del portal de pago','cfg',0.3,'La lista de destinos permitidos es parte del perfil SUSPENDIDO, que vive en el BNG.'],
+    ['Activar una semana de prueba gratis de 500 Mbps','ses',150,'Fila con estado «en prueba» y fecha de fin; CoA al empezar y al terminar.'],
+    ['Actualizar la versión de software de un BNG','cfg',1.3,'Cambio del equipo, primero en el de respaldo y después en el principal.'],
+    ['Cerrar una sesión que quedó colgada','ses',300,'Un Disconnect a esa sesión; la configuración no se toca.'],
+    ['Cambiar cuántos puertos públicos le tocan a cada casa en el CGNAT','cfg',0.1,'Afecta a todas las casas detrás del CGNAT: configuración.'],
+    ['Bajar a un cliente que pidió un plan más barato','ses',400,'Igual que subir: fila nueva y CoA con el perfil del plan nuevo.']
+  ];
+  const NOM={ses:'RADIUS y la sesión',cfg:'configuración del BNG'};
+  let elec=new Array(C.length).fill(null), revisado=false;
+  const fr=v=>v>=1?Math.round(v).toLocaleString('es')+' al mes':(v*12<1.5?'una vez al año o menos':'unas '+Math.round(v*12)+' veces al año');
+  function pintar(){
+    $('#a1a-lista').innerHTML=C.map((c,i)=>{
+      const e=elec[i], cl=revisado&&e?(e===c[1]?' ok':' mal'):'';
+      let res='';
+      if(revisado){res='<span class="a1a-res">'+(e?(e===c[1]?'<b class="ok">Bien.</b> ':'<b class="mal">No:</b> '):'<b class="mal">Sin responder.</b> ')+'Lo ejecuta <b>'+NOM[c[1]]+'</b>, '+fr(c[2])+'. '+c[3]+'</span>';}
+      return '<li class="a1a-item'+cl+'"><p>'+(i+1)+'. '+c[0]+'</p><div class="btns" role="group" aria-label="Sistema para el cambio '+(i+1)+'">'+
+        '<button type="button" data-i="'+i+'" data-v="cfg" aria-pressed="'+(e==='cfg')+'">Configuración</button>'+
+        '<button type="button" data-i="'+i+'" data-v="ses" aria-pressed="'+(e==='ses')+'">RADIUS y sesión</button></div>'+res+'</li>';
+    }).join('');
+    const n=elec.filter(Boolean).length;
+    if(!revisado){$('#a1a-out').innerHTML='<span>Respondiste '+n+' de '+C.length+'. Cuando termines, aprieta «Revisar».</span>';return;}
+    const ok=C.filter((c,i)=>elec[i]===c[1]).length;
+    const sumS=C.filter(c=>c[1]==='ses').reduce((a,c)=>a+c[2],0), sumC=C.filter(c=>c[1]==='cfg').reduce((a,c)=>a+c[2],0);
+    $('#a1a-out').innerHTML='<span class="big">'+ok+' de '+C.length+' bien</span>'+
+      '<span>Cambios por sesión: unos '+Math.round(sumS).toLocaleString('es')+' al mes, más de '+Math.round(sumS/30).toLocaleString('es')+' por día.</span>'+
+      '<span>Cambios de configuración: unos '+sumC.toLocaleString('es',{maximumFractionDigits:1})+' al mes en toda la red, unos '+Math.round(sumC*12)+' al año.</span>'+
+      '<span>Por cada cambio de configuración hay unos '+Math.round(sumS/sumC).toLocaleString('es')+' cambios por sesión. Ninguno de esos cambios por sesión toca el equipo.</span>';
+    graf();
+  }
+  function graf(){
+    const orden=C.map((c,i)=>i).sort((a,b)=>C[b][2]-C[a][2]);
+    const lo=Math.log10(0.05), hi=Math.log10(20000), X=v=>250+(Math.log10(v)-lo)/(hi-lo)*370;
+    let h='';
+    [0.1,1,10,100,1000,10000].forEach(v=>{h+='<line x1="'+X(v)+'" y1="14" x2="'+X(v)+'" y2="432" class="eje"/><text x="'+X(v)+'" y="450" text-anchor="middle" class="tx">'+v.toLocaleString('es')+'</text>';});
+    orden.forEach((i,k)=>{const c=C[i],y=18+k*20.6,w=Math.max(2,X(c[2])-250);
+      const t=c[0].length>40?c[0].slice(0,38)+'…':c[0];
+      h+='<text x="244" y="'+(y+11)+'" text-anchor="end" class="tv">'+t+'</text><rect x="250" y="'+(y+1)+'" width="'+w+'" height="14" rx="2" class="'+c[1]+'"/>';});
+    h+='<text x="620" y="10" text-anchor="end" class="tx">veces al mes (escala logarítmica)</text>';
+    $('#a1a-graf').innerHTML=h;
+  }
+  $('#a1a-lista').addEventListener('click',e=>{const b=e.target.closest('button[data-i]');if(!b)return;elec[+b.dataset.i]=b.dataset.v;pintar();});
+  $('#a1a-revisar').addEventListener('click',()=>{revisado=true;$('#a1a-graf-caja').hidden=false;$('#a1a-ley').hidden=false;pintar();});
+  $('#a1a-mostrar').addEventListener('click',()=>{elec=C.map(c=>c[1]);revisado=true;$('#a1a-graf-caja').hidden=false;$('#a1a-ley').hidden=false;pintar();});
+  $('#a1a-limpiar').addEventListener('click',()=>{elec=new Array(C.length).fill(null);revisado=false;$('#a1a-graf-caja').hidden=true;$('#a1a-ley').hidden=true;pintar();});
+  pintar();
+})();
+</script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const NS=[205,500,1000,2000,5000,12500,25000,50000,100000];
+  const f=(x,d)=>x.toLocaleString('es',{maximumFractionDigits:d||0});
+  function ses(n,m){return n*(m/100*(1+0.92)+0.012+0.008+0.015);}
+  function cfgAnio(n){const pares=Math.max(1,Math.ceil(n/25000));return pares*12+Math.ceil(n/5000);}
+  function calc(){
+    const n=NS[+$('#a1b-n').value], m=+$('#a1b-m').value, t=+$('#a1b-t').value;
+    $('#a1b-nv').textContent=f(n);$('#a1b-mv').textContent=m+' %';$('#a1b-tv').textContent=t+' min';
+    const lo=Math.log10(0.5), hi=Math.log10(50000), Y=v=>260-(Math.log10(Math.max(v,0.5))-lo)/(hi-lo)*235;
+    const xl=Math.log10(150), xh=Math.log10(130000), X=v=>60+(Math.log10(v)-xl)/(xh-xl)*540;
+    let h='';
+    [1,10,100,1000,10000].forEach(v=>{h+='<line x1="60" y1="'+Y(v)+'" x2="600" y2="'+Y(v)+'" class="eje" style="stroke-dasharray:2 4"/><text x="54" y="'+(Y(v)+4)+'" text-anchor="end" class="tx">'+f(v)+'</text>';});
+    [200,1000,10000,100000].forEach(v=>{h+='<text x="'+X(v)+'" y="282" text-anchor="middle" class="tx">'+f(v)+'</text>';});
+    h+='<line x1="60" y1="260" x2="600" y2="260" class="eje"/><text x="600" y="296" text-anchor="end" class="tx">clientes (escala logarítmica)</text><text x="8" y="14" class="tx">cambios al mes</text>';
+    let ps='',pc='';
+    for(let k=0;k<=120;k++){const v=150*Math.pow(130000/150,k/120);ps+=(k?'L':'M')+X(v).toFixed(1)+' '+Y(ses(v,m)).toFixed(1)+' ';pc+=(k?'L':'M')+X(v).toFixed(1)+' '+Y(cfgAnio(v)/12).toFixed(1)+' ';}
+    h+='<path d="'+ps+'" class="lses"/><path d="'+pc+'" class="lcfg"/>';
+    const s=ses(n,m), c=cfgAnio(n)/12;
+    h+='<line x1="'+X(n)+'" y1="20" x2="'+X(n)+'" y2="260" class="marca"/>';
+    h+='<circle cx="'+X(n)+'" cy="'+Y(s)+'" r="5" class="pses"/><circle cx="'+X(n)+'" cy="'+Y(c)+'" r="5" class="pcfg"/>';
+    const lx=X(n)>430?X(n)-8:X(n)+8, an=X(n)>430?'end':'start';
+    h+='<text x="'+lx+'" y="'+(Y(s)-(an==='start'?24:10))+'" text-anchor="'+an+'" class="tv">'+f(s)+'/mes</text><text x="'+lx+'" y="'+(Y(c)+18)+'" text-anchor="'+an+'" class="tv">'+f(c,1)+'/mes</text>';
+    $('#a1b-g').innerHTML=h;
+    const horas=s*t/60, personas=horas/160;
+    $('#a1b-out').innerHTML='<span class="big">'+f(s)+' cambios por sesión al mes, unos '+f(s/30,s/30<10?1:0)+' por día</span>'+
+      '<span>Cambios de configuración del BNG: unos '+f(cfgAnio(n))+' al año ('+f(c,1)+' al mes).</span>'+
+      '<span>Por cada cambio de configuración hay unos '+f(s/c)+' cambios por sesión.</span>'+
+      '<span class="'+(personas>1?'warn':'ok')+'">Hechos a mano, a '+t+' min cada uno, los cambios por sesión ocupan '+f(horas)+' horas al mes: '+(personas<0.1?'unos minutos por día, algo que una persona puede hacer':'el trabajo de '+f(personas,1)+' personas a tiempo completo')+'.</span>';
+  }
+  ['#a1b-n','#a1b-m','#a1b-t'].forEach(s=>$(s).addEventListener('input',calc));
+  calc();
+})();
+</script>
+</body>
+</html>

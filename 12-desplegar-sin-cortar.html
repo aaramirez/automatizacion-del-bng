@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Desplegar sin cortar · Automatizar el BNG: RADIUS, políticas y configuración como código · Automatizar el BNG: RADIUS, políticas y configuración como código</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Cómo se construye el software que gestiona los BNG de un operador: el servidor RADIUS y su base de suscriptores, los atributos de cada fabricante, el servicio que convierte las órdenes del negocio en RADIUS y CoA, la contabilidad, la configuración del BNG como código con plantillas, NETCONF y gNMI, y la escala, la seguridad, las pruebas y la operación de todo eso.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="desplegar-sin-cortar">
+<header class="topbar"><a class="brand" href="index.html"><b>Automatizar</b> el BNG</a><span class="eyebrow">Curso visual e interactivo · Telco</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 12 DE 16</span><h1>Validar y desplegar sin cortar a nadie</h1><p class="lede">Un cambio de configuración aprobado todavía puede dejar a miles de casas sin Internet. Este capítulo recorre el camino que lo separa de producción: pruebas de los datos y de las plantillas, un laboratorio con BNG virtuales, una tubería que se detiene en el primer error, el despliegue por etapas que empieza por el gemelo de respaldo, la verificación con números, la vigilancia de lo que alguien cambió a mano y la vuelta atrás a un comando.</p></header>
+<section><div class="prose"><p>El cambio de la segunda etapa de Las Acacias ya pasó por todo lo de los capítulos anteriores. Los datos están en el repositorio, la plantilla generó cinco líneas por BNG, la revisión las aprobó y el programa de despliegue sabe hablar <b>NETCONF</b> (<i>Network Configuration Protocol</i>, protocolo de configuración de red) con commit confirmado. Falta decidir <b>cómo</b> llega a los dos <b>BNG</b> (<i>Broadband Network Gateway</i>, puerta de enlace de banda ancha) de la central Norte, que juntos atienden a unos cien mil clientes, sin que ninguno de ellos se entere.</p><p>La respuesta no es una herramienta sino un camino con controles, como el de los medicamentos: primero el laboratorio, después unos pocos pacientes, después todos, y en cada paso alguien mide. Noelia, la ingeniera de red dueña de la configuración de los BNG, y Ramiro, el desarrollador líder del servidor RADIUS, lo armaron juntos, porque un error en la configuración del BNG se ve primero como un problema de <b>RADIUS</b> (<i>Remote Authentication Dial-In User Service</i>, servicio de autenticación remota de usuarios): sesiones que no abren, rechazos que suben, <b>CoA</b> (<i>Change of Authorization</i>, cambio de autorización) que fallan.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en una aerolínea que cambia el software de navegación de sus aviones. Nadie lo instala de una vez en toda la flota. Primero se prueba en el simulador; después en un avión que vuela sin pasajeros; después en un solo avión con pasajeros, mientras su gemelo sigue con el software viejo y listo para salir; y recién entonces en el resto, de a uno por noche. En cada paso, alguien mira los instrumentos con una lista escrita de lo que tiene que dar bien. Y en cualquier momento se puede volver al software anterior, porque está guardado y probado.</p></div></section>
+<section><h2>Pruebas de las plantillas y de los datos: que un pool no pise a otro</h2><div class="prose"><p>La primera barrera corre en segundos, en la computadora de quien hace el cambio y en la <b>integración continua</b> (<i>continuous integration</i>, CI), el servicio que corre las pruebas automáticamente con cada solicitud de cambio. No necesita ningún equipo: revisa los datos y las plantillas del <a href="10-plantillas-y-fuente-de-verdad.html">capítulo 10</a> con pruebas escritas en Python con <b>pytest</b>, la biblioteca de pruebas más usada del lenguaje.</p><p>Las pruebas de los datos son reglas del negocio y de la red que ningún modelo YANG conoce, porque miran <b>varios datos a la vez</b>:</p><ul><li><b>Ningún pool se pisa con otro</b>, ni dentro de un BNG ni entre BNG distintos. Si dos pools comparten direcciones, tarde o temprano dos casas reciben la misma.</li><li><b>El bloque de las IP fijas no se pisa con ningún pool dinámico.</b> Las de Fibra Ejemplo salen de <code>198.51.100.0/25</code>; si un pool dinámico las incluye, el BNG terminará prestando la dirección fija de un cliente a otro.</li><li><b>Cada pool está dentro del bloque que su BNG anuncia al core</b>: <code>100.64.0.0/16</code> para <code>BNG-NORTE-1</code>. Si no, el tráfico de vuelta no encuentra el camino.</li><li><b>Los perfiles del contrato existen en todos los BNG.</b> <code>PLAN-200</code>, <code>PLAN-500</code> y <code>SUSPENDIDO</code> son los nombres que manda RADIUS; si falta uno en un solo equipo, las sesiones que caigan ahí quedan sin perfil.</li><li><b>Los dos BNG de un par atienden las mismas zonas</b>, con los mismos pools, porque uno tiene que poder tomar las sesiones del otro.</li><li><b>Cada S-VLAN</b> (<i>Service VLAN</i>, VLAN de servicio, la etiqueta de todo un barrio) <b>aparece una sola vez</b> por BNG.</li><li><b>Cada BNG exige la firma <code>Message-Authenticator</code></b> en los pedidos RADIUS: un cambio que la quite no pasa (<a href="14-seguridad.html">capítulo 14</a>).</li><li><b>Cada BNG nombra un secreto que existe en la bóveda</b> y que no es el de otro equipo. La prueba conoce los nombres, nunca los valores.</li></ul><p>Así se ven dos de ellas, escritas sobre el paquete <code>config_bng</code> del proyecto y el módulo <code>ipaddress</code> de la biblioteca estándar de Python. La primera revisa los pools de <b>todos</b> los BNG a la vez, algo que la validación de un solo equipo no ve:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import ipaddress</span>
+<span class="ln">from itertools import combinations</span>
+<span class="ln">from config_bng import datos</span>
+<span class="ln"></span>
+<span class="ln">def test_ningun_pool_se_pisa_entre_bng():</span>
+<span class="ln">    pools = [(nombre, p["nombre"], ipaddress.ip_network(p["prefijo"]))</span>
+<span class="ln">             for nombre in datos.nombres() for p in datos.cargar(nombre)["pool"]]</span>
+<span class="ln">    for (b1, p1, r1), (b2, p2, r2) in combinations(pools, 2):</span>
+<span class="ln">        if p1 == p2 and r1 == r2:</span>
+<span class="ln">            continue          # el mismo pool en los dos BNG de un par</span>
+<span class="ln">        if r1.version == r2.version:</span>
+<span class="ln">            assert not r1.overlaps(r2), f"{p1} en {b1} pisa a {p2} en {b2}"</span>
+<span class="ln"></span>
+<span class="ln">def test_perfiles_del_contrato_en_todos():</span>
+<span class="ln">    for nombre in datos.nombres():</span>
+<span class="ln">        perfiles = {p["nombre"] for p in datos.cargar(nombre)["perfil"]}</span>
+<span class="ln">        assert {"PLAN-200", "PLAN-500", "SUSPENDIDO"} &lt;= perfiles, nombre</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>A las pruebas de los datos se suman dos más. La <b>validación contra el modelo YANG</b> (el lenguaje de modelos de datos del <a href="11-hablarle-al-bng.html">capítulo 11</a>) atrapa tipos y rangos. Y las <b>pruebas de archivo dorado</b> (<i>golden files</i> o <i>snapshot tests</i>) protegen las plantillas: se guarda en el repositorio la configuración generada esperada para cada BNG, y la prueba falla si una plantilla nueva produce otra cosa. Así, quien cambia una plantilla ve en la revisión exactamente qué líneas cambian en cada equipo, aunque no haya cambiado ningún dato.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Corre las pruebas de la configuración y rompe un pool a propósito</h3></div><p>Vas a correr las pruebas del proyecto <code>politicas-bng-ejemplo</code>, validar los datos de los BNG y meter un error a propósito para ver cuál prueba lo atrapa. Necesitas el proyecto instalado como dice su <code>README.md</code>, con el entorno virtual activado. No hace falta tener nada corriendo.</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m pytest tests -q</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m config_bng validar</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m config_bng render --bng BNG-NORTE-1</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Corre los tres comandos y anota cuántas pruebas pasan.</span></li><li><span>Abre <code>config_bng/datos/BNG-NORTE-1.yaml</code> y agrega a la lista <code>pool</code> el de la segunda etapa con un bloque equivocado: <code>- {nombre: ACACIAS-2-CGN, tipo: cgnat, prefijo: 100.64.14.0/23}</code>.</span></li><li><span>Vuelve a correr <code>validar</code>.</span></li><li><span>Deshaz el cambio y prueba otro: borra el perfil <code>SUSPENDIDO</code> de <code>config_bng/datos/comun.yaml</code> y corre <code>validar</code> otra vez. Al terminar, deja los dos archivos como estaban.</span></li></ol><p><b>Qué observar:</b> con los datos originales todo pasa. El bloque <code>100.64.14.0/23</code> va de <code>100.64.14.0</code> a <code>100.64.15.255</code>, que es la mitad de arriba del pool de Las Acacias (<code>100.64.12.0/22</code>): <code>validar</code> lo rechaza con el nombre de los dos pools. Con <code>100.64.16.0/22</code>, el bloque correcto, pasa. Sin <code>SUSPENDIDO</code>, todos los BNG fallan con «falta: RADIUS manda este perfil por nombre», porque el perfil vivía en la capa común. Ninguno de estos errores llegó a un equipo: se detuvieron en tu computadora. Con los dos BNG simulados levantados (<code>BNG-NORTE-1</code> y <code>BNG-NORTE-2</code>), <code>python -m soluciones.cap12.tuberia --error pool</code> corre la tubería completa del proyecto con un error a propósito, y sin <code>--error</code> la recorre entera: valida, prueba las plantillas, mira la deriva y aplica primero en el respaldo y después en el principal.</p></div></section>
+<section><h2>Un laboratorio con BNG virtuales para probar antes de producción</h2><div class="prose"><p>Las pruebas sin equipos no ven lo que solo pasa en un equipo: que el BNG acepte la configuración de verdad, que el commit confirmado funcione, que las sesiones abran con el pool nuevo y que RADIUS siga contestando. Para eso existe el <b>laboratorio</b> (<i>lab</i> o <i>staging</i>): una copia pequeña de la red con equipos del mismo fabricante y la misma versión de software que producción.</p><p>Hace unos años, eso significaba un rack con BNG físicos que nadie podía pagar. Hoy, casi todos los fabricantes venden su BNG también como <b>máquina virtual</b> (<i>virtual machine</i>) o como contenedor, el mismo software sin el hardware, que corre en un servidor común. Herramientas públicas como <b>containerlab</b> arman con un archivo de texto una topología entera: dos BNG virtuales, un router de agregación, un servidor RADIUS de laboratorio y clientes simulados que abren sesiones. Se crea en minutos, se rompe sin miedo y se destruye al terminar.</p><p>El laboratorio de Fibra Ejemplo copia la central Norte en pequeño: <code>LAB-BNG-NORTE-1</code> y <code>LAB-BNG-NORTE-2</code>, de la marca X, en espejo; un servidor RADIUS de laboratorio con la misma base de suscriptores (las 512 casas de Las Acacias, con datos inventados); y el simulador de clientes que abre unas cuantas sesiones PPPoE e IPoE. En el proyecto del curso, el BNG simulado (<code>bng_simulado</code>) hace un papel parecido, mucho más simple: entiende NETCONF con borrador y commit confirmado, abre sesiones de Las Acacias contra el servidor RADIUS de prueba y responde CoA.</p><p>Dos reglas mantienen útil el laboratorio. <b>Mismos datos, mismo camino</b>: la configuración del laboratorio sale del mismo repositorio y la misma tubería que la de producción, con su propia capa de datos (<code>LAB-BNG-NORTE-1.yaml</code>) y sus propios secretos. Y <b>misma versión</b>: si producción actualiza el software del BNG, el laboratorio se actualiza primero, porque es justamente ahí donde se descubre que el fabricante cambió una hoja de su modelo YANG.</p></div></section>
+<section><h2>La tubería de integración continua: revisar, probar, aprobar y desplegar</h2><div class="prose"><p>Todo lo anterior se encadena en una <b>tubería</b> (<i>pipeline</i>): una secuencia de etapas que corre sola con cada cambio y que <b>se detiene en la primera que falla</b>. Cómo se construyen y se operan las tuberías en general es tema del <a href="https://aaramirez.github.io/devops/temario.html" target="_blank" rel="noopener">curso DevOps</a>; la de la configuración de los BNG tiene estas etapas:</p><ol class="steps"><li><span><b>Revisar el formato.</b> Archivos <b>YAML</b> (<i>YAML Ain't Markup Language</i>, el formato de texto de los datos del capítulo 10) bien escritos y plantillas que compilan.</span></li><li><span><b>Probar los datos.</b> Las reglas de la primera sección.</span></li><li><span><b>Generar</b> la configuración de todos los BNG y compararla con los archivos dorados.</span></li><li><span><b>Validar contra el modelo YANG</b> de cada marca.</span></li><li><span><b>Publicar el diff</b> en la solicitud de cambio.</span></li><li><span><b>Aprobar.</b> Una persona, que no es quien hizo el cambio.</span></li><li><span><b>Laboratorio.</b> Aplicar a los BNG virtuales con commit confirmado, abrir sesiones de prueba y verificar.</span></li><li><span><b>Respaldo.</b> Aplicar al gemelo en espera, en la ventana de mantenimiento, y verificar.</span></li><li><span><b>Principal.</b> Aplicar al otro BNG del par y verificar.</span></li></ol><p>Las etapas 1 a 5 corren en minutos con cada solicitud. La 6 es humana. Las 7 a 9 corren cuando alguien aprueba el despliegue y, las dos últimas, solo dentro de una ventana de mantenimiento.</p></div><figure class="fig fig-esquema" id="12-diagrama-1"><div class="lienzo"><svg viewBox="0 0 980 400" style="min-width:800px" role="img" aria-label="La tubería de un cambio de configuración en nueve etapas: sin equipos, formato, pruebas de datos, generar con archivos dorados, validar contra YANG y publicar el diff; después la aprobación humana; con equipos, laboratorio, gemelo de respaldo y principal. Debajo de cada etapa, el error que atrapa. Cuanto más a la derecha se atrapa un error, más caro es">
+  <defs>
+    <marker id="a121-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--muted)"/></marker>
+    <marker id="a121-fl-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--warm)"/></marker>
+  </defs>
+  <rect x="10" y="20" width="520" height="34" rx="8" class="d-sis"/>
+  <text x="270" y="42" text-anchor="middle" class="t t-xs t-b k-sis">SIN EQUIPOS · EN MINUTOS · CON CADA SOLICITUD</text>
+  <rect x="540" y="20" width="96" height="34" rx="8" class="caja"/>
+  <text x="588" y="42" text-anchor="middle" class="t t-xs t-b">HUMANA</text>
+  <rect x="646" y="20" width="324" height="34" rx="8" class="d-oper"/>
+  <text x="808" y="42" text-anchor="middle" class="t t-xs t-b k-oper">CON EQUIPOS · EN LA VENTANA</text>
+
+  <g class="t t-s">
+    <rect x="10" y="70" width="96" height="62" rx="8" class="caja"/><text x="58" y="94" text-anchor="middle" class="t-b">1 Formato</text><text x="58" y="112" text-anchor="middle" class="t-m">YAML y</text><text x="58" y="126" text-anchor="middle" class="t-m">plantillas</text>
+    <rect x="116" y="70" width="96" height="62" rx="8" class="caja"/><text x="164" y="94" text-anchor="middle" class="t-b">2 Datos</text><text x="164" y="112" text-anchor="middle" class="t-m">pytest</text>
+    <rect x="222" y="70" width="96" height="62" rx="8" class="caja"/><text x="270" y="94" text-anchor="middle" class="t-b">3 Generar</text><text x="270" y="112" text-anchor="middle" class="t-m">archivos</text><text x="270" y="126" text-anchor="middle" class="t-m">dorados</text>
+    <rect x="328" y="70" width="96" height="62" rx="8" class="caja"/><text x="376" y="94" text-anchor="middle" class="t-b">4 YANG</text><text x="376" y="112" text-anchor="middle" class="t-m">modelo de</text><text x="376" y="126" text-anchor="middle" class="t-m">cada marca</text>
+    <rect x="434" y="70" width="96" height="62" rx="8" class="caja"/><text x="482" y="94" text-anchor="middle" class="t-b">5 Diff</text><text x="482" y="112" text-anchor="middle" class="t-m">en la</text><text x="482" y="126" text-anchor="middle" class="t-m">solicitud</text>
+    <rect x="540" y="70" width="96" height="62" rx="8" class="c-apl"/><text x="588" y="94" text-anchor="middle" class="t-b">6 Aprobar</text><text x="588" y="112" text-anchor="middle">otra</text><text x="588" y="126" text-anchor="middle">persona</text>
+    <rect x="646" y="70" width="100" height="62" rx="8" class="caja"/><text x="696" y="94" text-anchor="middle" class="t-b">7 Laboratorio</text><text x="696" y="112" text-anchor="middle" class="t-m">BNG virtuales</text>
+    <rect x="758" y="70" width="100" height="62" rx="8" class="caja"/><text x="808" y="94" text-anchor="middle" class="t-b">8 Respaldo</text><text x="808" y="112" text-anchor="middle" class="t-m t-mono">BNG-NORTE-2</text><text x="808" y="126" text-anchor="middle" class="t-m">y verificar</text>
+    <rect x="870" y="70" width="100" height="62" rx="8" class="caja"/><text x="920" y="94" text-anchor="middle" class="t-b">9 Principal</text><text x="920" y="112" text-anchor="middle" class="t-m t-mono">BNG-NORTE-1</text><text x="920" y="126" text-anchor="middle" class="t-m">y verificar</text>
+  </g>
+  <g class="ln" style="stroke-width:1.6">
+    <path d="M106 101h8" marker-end="url(#a121-fl)"/><path d="M212 101h8" marker-end="url(#a121-fl)"/><path d="M318 101h8" marker-end="url(#a121-fl)"/><path d="M424 101h8" marker-end="url(#a121-fl)"/><path d="M530 101h8" marker-end="url(#a121-fl)"/><path d="M636 101h8" marker-end="url(#a121-fl)"/><path d="M746 101h10" marker-end="url(#a121-fl)"/><path d="M858 101h10" marker-end="url(#a121-fl)"/>
+  </g>
+  <text x="12" y="166" class="t t-xs t-b t-m">LO QUE ATRAPA</text>
+  <g class="t t-s">
+    <text x="58" y="190" text-anchor="middle">un tabulador</text><text x="58" y="206" text-anchor="middle">en el YAML</text>
+    <text x="164" y="190" text-anchor="middle">un pool que</text><text x="164" y="206" text-anchor="middle">pisa a otro</text>
+    <text x="270" y="190" text-anchor="middle">líneas de otro</text><text x="270" y="206" text-anchor="middle">BNG que cambian</text>
+    <text x="376" y="190" text-anchor="middle">bajada fuera</text><text x="376" y="206" text-anchor="middle">de rango</text>
+    <text x="482" y="190" text-anchor="middle">un cambio raro</text><text x="482" y="206" text-anchor="middle">en BNG-SUR-1</text>
+    <text x="588" y="190" text-anchor="middle">un cambio</text><text x="588" y="206" text-anchor="middle">sin motivo</text>
+    <text x="696" y="190" text-anchor="middle">un secreto que</text><text x="696" y="206" text-anchor="middle">no abre sesiones</text>
+    <text x="808" y="190" text-anchor="middle">el gemelo deja</text><text x="808" y="206" text-anchor="middle">de sincronizar</text>
+    <text x="920" y="190" text-anchor="middle">algo que solo</text><text x="920" y="206" text-anchor="middle">da el tráfico real</text>
+  </g>
+
+  <text x="12" y="252" class="t t-xs t-b t-m">CUÁNTO CUESTA ATRAPARLO AHÍ</text>
+  <path d="M20 300 L960 300" class="ln" style="stroke-width:1"/>
+  <path d="M20 296 C300 294, 600 280, 960 230" class="ln" style="stroke:var(--warm);stroke-width:3" marker-end="url(#a121-fl-w)"/>
+  <text x="22" y="320" class="t t-s">un mensaje rojo en la solicitud</text>
+  <text x="560" y="320" text-anchor="middle" class="t t-s">una persona que pregunta</text>
+  <text x="696" y="282" text-anchor="middle" class="t t-s">una sesión de laboratorio</text>
+  <text x="960" y="320" text-anchor="end" class="t t-s" style="fill:var(--warm)">miles de casas sin conexión</text>
+  <text x="490" y="372" text-anchor="middle" class="t t-s t-m">La tubería se detiene en la primera etapa que falla. Cada error que se escapa a la derecha deja una prueba nueva más a la izquierda.</text>
+</svg></div><figcaption><b>La tubería de un cambio de configuración.</b> Nueve etapas de izquierda a derecha, agrupadas en tres tramos. En el primero, sin equipos y en minutos: formato, pruebas de los datos, generar con archivos dorados, validar contra YANG y publicar el diff. En el segundo, la aprobación de otra persona. En el tercero, con equipos: laboratorio, gemelo de respaldo y principal, cada uno con su verificación. Debajo de cada etapa, un ejemplo del error que atrapa: un tabulador en el YAML; un pool que pisa a otro; una plantilla que cambió sin querer las líneas de otro BNG; una bajada fuera de rango; un cambio inesperado en <code>BNG-SUR-1</code>; un cambio sin motivo; un secreto equivocado que impide abrir sesiones; una caída de sesiones en el gemelo; una diferencia que solo aparece con tráfico real. Cuanto más a la derecha se atrapa un error, más caro es.</figcaption></figure><div class="prose"><p>Fíjate en la última línea de la figura. El mismo error, un secreto RADIUS mal nombrado en los datos de un BNG, cuesta muy distinto según dónde se atrape: en la etapa 2, si hay una prueba que compara los nombres con la bóveda, es un mensaje rojo en la solicitud de cambio; en la etapa 7, una sesión de laboratorio que no abre; en la etapa 9, miles de casas que no pueden volver a conectarse. Por eso, cada vez que un error se escapa hasta una etapa tardía, la corrección incluye una prueba nueva en una etapa temprana.</p><p>Pruébalo metiendo errores en la tubería.</p></div><div class="lab" id="12-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>La tubería</h3></div><p class="hint">Elige un error para meter en el cambio de la segunda etapa de Las Acacias (un pool que se pisa, un perfil con otro nombre, una bajada fuera de rango, una plantilla que toca otro BNG, un secreto equivocado en la bóveda o un error que solo aparece con sesiones de verdad) y aprieta «Correr la tubería». Mira en qué etapa se detiene cada uno y qué habría pasado si esa etapa no existiera: apaga etapas y vuelve a correr.</p><style>
+[id="12-lab-1"] .a12a-err{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:4px 16px;font:500 .86rem var(--f-display);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0}
+[id="12-lab-1"] .a12a-err legend{font-weight:600;padding:0 4px}
+[id="12-lab-1"] .a12a-err label{display:flex;gap:6px;align-items:flex-start}
+[id="12-lab-1"] .a12a-tub{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:6px}
+[id="12-lab-1"] .a12a-et{border:1.5px solid var(--line);border-radius:8px;padding:6px;background:var(--card);font:500 .78rem/1.25 var(--f-display);display:grid;gap:4px;min-height:92px;align-content:start}
+[id="12-lab-1"] .a12a-et b{font-size:.82rem}
+[id="12-lab-1"] .a12a-et label{display:flex;gap:4px;align-items:center;font-size:.74rem;color:var(--muted)}
+[id="12-lab-1"] .a12a-et.ok{border-color:var(--good);background:var(--good-soft)}
+[id="12-lab-1"] .a12a-et.falla{border-color:var(--warm);background:var(--warm-soft)}
+[id="12-lab-1"] .a12a-et.apagada{opacity:.45;border-style:dashed}
+[id="12-lab-1"] .a12a-et.corre{border-color:var(--accent);background:var(--accent-soft)}
+[id="12-lab-1"] .a12a-et .est{font:600 .74rem var(--f-mono)}
+</style>
+<fieldset class="a12a-err"><legend>El error que metes en el cambio</legend>
+  <label><input type="radio" name="a12a-e" value="ninguno" checked> <span>Ninguno: el cambio está bien</span></label>
+  <label><input type="radio" name="a12a-e" value="tab"> <span>Un tabulador en el YAML</span></label>
+  <label><input type="radio" name="a12a-e" value="solapa"> <span>El pool nuevo pisa al de Las Acacias</span></label>
+  <label><input type="radio" name="a12a-e" value="perfil"> <span><code>PLAN500</code> sin guion en <code>BNG-NORTE-2</code></span></label>
+  <label><input type="radio" name="a12a-e" value="rango"> <span>Bajada de 50 Gbps en un perfil</span></label>
+  <label><input type="radio" name="a12a-e" value="sur"> <span>La plantilla Y borra <code>PLAN-200</code> de <code>BNG-SUR-1</code></span></label>
+  <label><input type="radio" name="a12a-e" value="secreto"> <span>El secreto de <code>BNG-NORTE-2</code> en la bóveda es otro</span></label>
+  <label><input type="radio" name="a12a-e" value="portal"> <span><code>SUSPENDIDO</code> pierde los destinos del portal</span></label>
+</fieldset>
+<div class="btns"><button type="button" id="a12a-run">Correr la tubería</button><button type="button" id="a12a-todas">Encender todas las etapas</button></div>
+<div class="a12a-tub" id="a12a-tub"></div>
+<div class="readout texto" id="a12a-out" aria-live="polite"></div>
+<p class="hint">Las etapas con casilla se pueden apagar para ver qué pasa sin ellas. La 1, la 5 y la 9 siempre corren. «Verificar» decide si después de aplicar a cada BNG se miran sesiones, rechazos, CoA y una sesión de prueba en estado suspendido.</p></div></section>
+<section><h2>Primero el BNG de respaldo, después el principal</h2><div class="prose"><p>Las etapas 8 y 9 son el corazón del despliegue sin cortes, y se apoyan en algo que Fibra Ejemplo ya tiene: los dos BNG de la central Norte están en espejo, como cuenta el capítulo <a href="https://aaramirez.github.io/bng/10-escala-y-alta-disponibilidad.html" target="_blank" rel="noopener">«Escala y alta disponibilidad» del curso BNG</a>. Para las sesiones de Las Acacias, <code>BNG-NORTE-1</code> es el activo y <code>BNG-NORTE-2</code> está en espera, con una copia de cada sesión.</p><p>El orden sale solo:</p><ol class="steps"><li><span><b>Primero el gemelo en espera.</b> Se aplica el cambio a <code>BNG-NORTE-2</code>, con commit confirmado. Si la configuración nueva tiene un problema, las casas de Las Acacias no lo ven, porque sus sesiones las atiende <code>BNG-NORTE-1</code>. Se verifica que el equipo aceptó todo, que sigue copiando las sesiones del activo y que sus propias zonas, las que atiende como activo, siguen sanas.</span></li><li><span><b>Un tiempo de observación.</b> Treinta minutos con el gemelo cambiado y el activo intacto. Muchos problemas no aparecen en el primer minuto: una alarma de memoria, un proceso que se reinicia, una sincronización de sesiones que se atrasa.</span></li><li><span><b>Después el activo.</b> Se aplica a <code>BNG-NORTE-1</code>. Para los cambios más delicados, primero se drena: se pasan sus zonas al gemelo ya actualizado, como en una actualización de software, se cambia <code>BNG-NORTE-1</code> sin clientes y se le devuelven.</span></li><li><span><b>Un par por noche, una región por vez.</b> Nunca los dos BNG de un par en la misma ventana, para que siempre quede uno con la configuración conocida. Y <code>BNG-SUR-1</code>, de la marca Y, otro día, porque su plantilla es otra y su riesgo también.</span></li></ol></div><figure class="fig fig-esquema" id="12-diagrama-2"><div class="lienzo"><svg viewBox="0 0 960 380" style="min-width:780px" role="img" aria-label="Despliegue por etapas en una ventana de 2:00 a 4:00: BNG-NORTE-2, en espera para Las Acacias, recibe el cambio a las 2:05 con commit confirmado, se confirma a las 2:07 y queda en observación hasta las 2:40; BNG-NORTE-1, activo, sigue intacto hasta las 2:40, recibe el cambio, se confirma a las 2:42 y se verifica hasta las 3:00; en cada decisión, si la verificación falla, se vuelve atrás y la tubería se detiene; BNG-SUR-1, otra noche">
+  <defs>
+    <marker id="a122-fl-w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--warm)"/></marker>
+  </defs>
+  <line x1="150" y1="50" x2="910" y2="50" class="ln"/>
+  <g class="t t-s t-m" text-anchor="middle">
+    <text x="150" y="40">2:00</text><text x="340" y="40">2:30</text><text x="530" y="40">3:00</text><text x="720" y="40">3:30</text><text x="910" y="40">4:00</text>
+  </g>
+  
+  <text x="10" y="100" class="t t-b t-mono">BNG-NORTE-2</text>
+  <text x="10" y="118" class="t t-s t-m">en espera para</text>
+  <text x="10" y="132" class="t t-s t-m">Las Acacias</text>
+  <rect x="150" y="90" width="31.7" height="34" rx="4" class="caja"/>
+  <rect x="181.7" y="90" width="12.7" height="34" rx="2" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+  <rect x="194.4" y="90" width="209" height="34" rx="4" class="c-enl"/>
+  <text x="298" y="112" text-anchor="middle" class="t t-s">observación: 30 min</text>
+  <rect x="403.4" y="90" width="506.6" height="34" rx="4" class="c-enl" style="opacity:.55"/>
+  <text x="656" y="112" text-anchor="middle" class="t t-s">configuración nueva, firme</text>
+  <text x="182" y="80" text-anchor="middle" class="t t-s">2:05 commit confirmado</text>
+  <path d="M194 128 l8 10 -8 10 -8 -10z" class="caja" style="stroke:var(--ink)"/>
+  <text x="208" y="150" class="t t-s">2:07 verificación rápida → confirmar</text>
+
+  <text x="10" y="220" class="t t-b t-mono">BNG-NORTE-1</text>
+  <text x="10" y="238" class="t t-s t-m">activo para</text>
+  <text x="10" y="252" class="t t-s t-m">Las Acacias</text>
+  <rect x="150" y="210" width="253.4" height="34" rx="4" class="caja"/>
+  <text x="276" y="232" text-anchor="middle" class="t t-s t-m">intacto: configuración conocida</text>
+  <rect x="403.4" y="210" width="12.7" height="34" rx="2" style="fill:var(--warm-soft);stroke:var(--warm)"/>
+  <rect x="416.1" y="210" width="113.9" height="34" rx="4" class="c-enl"/>
+  <text x="473" y="232" text-anchor="middle" class="t t-s">verificar números</text>
+  <rect x="530" y="210" width="380" height="34" rx="4" class="c-enl" style="opacity:.55"/>
+  <text x="720" y="232" text-anchor="middle" class="t t-s">configuración nueva, firme</text>
+  <text x="404" y="200" text-anchor="middle" class="t t-s">2:40 commit confirmado</text>
+  <path d="M416 248 l8 10 -8 10 -8 -10z" class="caja" style="stroke:var(--ink)"/>
+  <text x="430" y="284" class="t t-s">2:42 confirmar</text><text x="546" y="262" class="t t-s">3:00 fin de la verificación</text>
+  <path d="M530 248 l8 10 -8 10 -8 -10z" class="caja" style="stroke:var(--ink)"/>
+
+  <path d="M202 140 C230 170, 250 180, 300 186" class="ln ln-d" style="stroke:var(--warm);stroke-width:1.8" marker-end="url(#a122-fl-w)"/>
+  <text x="306" y="190" class="t t-s" style="fill:var(--warm)">si falla: volver atrás y detener la tubería (NORTE-1 nunca se toca)</text>
+  <path d="M532 270 C570 296, 600 302, 640 306" class="ln ln-d" style="stroke:var(--warm);stroke-width:1.8" marker-end="url(#a122-fl-w)"/>
+  <text x="646" y="308" class="t t-s" style="fill:var(--warm)">si falla: versión anterior, por la tubería</text>
+
+  <rect x="150" y="326" width="760" height="38" rx="6" class="caja" style="opacity:.7"/>
+  <text x="166" y="350" class="t t-s t-m"><tspan class="t-mono">BNG-SUR-1</tspan> (marca Y, otra plantilla): otra noche. Nunca los dos BNG de un par en la misma ventana.</text>
+</svg></div><figcaption><b>El despliegue por etapas en la central Norte.</b> Una línea de tiempo de una ventana de mantenimiento, de 2:00 a 4:00. Arriba, <code>BNG-NORTE-2</code> (en espera para Las Acacias): a las 2:05 recibe el cambio con commit confirmado, a las 2:07 se confirma tras la verificación rápida, y queda en observación hasta las 2:40. Abajo, <code>BNG-NORTE-1</code> (activo): sigue intacto hasta las 2:40, cuando recibe el cambio, se confirma a las 2:42 y se verifica con números hasta las 3:00. En cada punto de decisión, un rombo: si la verificación falla, la flecha naranja lleva a «volver atrás» y la tubería se detiene; el otro BNG nunca se toca. A la derecha, en gris, <code>BNG-SUR-1</code>: otra noche.</figcaption></figure></section>
+<section><h2>Verificar después: sesiones, rechazos y tráfico antes y después</h2><div class="prose"><p>«El equipo aceptó la configuración» no quiere decir «los clientes están bien». La verificación compara <b>números de antes y de después</b> del cambio, con umbrales escritos de antemano, para que la decisión de seguir o volver atrás no dependa del humor de nadie a las tres de la mañana.</p><p>Hay dos ritmos de verificación, y cada uno encaja con una herramienta del capítulo 11:</p><ul><li><b>La verificación rápida</b> cabe en el plazo del commit confirmado (120 segundos en Fibra Ejemplo): el programa sigue pudiendo conectarse, el BNG anuncia lo que tiene que anunciar, el gemelo sigue sincronizado y las sesiones activas no cayeron. Si algo falla, <code>cancel-commit</code> y el equipo vuelve atrás solo.</li><li><b>La verificación con números</b> necesita más tiempo, unos quince minutos, porque compara tasas: cuántas autenticaciones por minuto, qué proporción de rechazos, cuántos CoA con éxito. Si falla, ya no hay commit confirmado pendiente; se vuelve atrás aplicando la versión anterior (última sección).</li></ul><div class="tbl"><table><thead><tr><th>Indicador</th><th>De dónde sale</th><th>Umbral de Fibra Ejemplo</th></tr></thead><tbody><tr><td>Sesiones activas en el BNG</td><td>contadores del equipo, por <b>gNMI</b> (<i>gRPC Network Management Interface</i>, capítulo 11)</td><td>no bajan más de un 1 %</td></tr><tr><td>Access-Reject por minuto, por motivo</td><td>registros del servidor RADIUS</td><td>no más del doble que antes</td></tr><tr><td>Tiempo de respuesta de RADIUS</td><td>servidor RADIUS</td><td>sin cambios notables</td></tr><tr><td>CoA con ACK</td><td>servicio de órdenes</td><td>al menos el 99 %</td></tr><tr><td>Uso de cada pool</td><td>contadores del equipo</td><td>el pool nuevo aparece y empieza vacío</td></tr><tr><td>Tráfico por zona</td><td>contadores del equipo</td><td>dentro del rango de esa hora de la semana</td></tr></tbody></table></div><p>Fíjate en que la mitad de esos números no vienen del BNG sino del software de este curso: el servidor RADIUS y el servicio de órdenes. Por eso Ramiro está en la ventana con Noelia. Un perfil <code>PLAN-500</code> mal escrito no se ve en el BNG, que acepta la configuración sin protestar; se ve en RADIUS, en los rechazos y en las sesiones que abren sin perfil. La telemetría del propio software es el tema del <a href="16-operar-y-elegir.html">capítulo 16</a>; la de la red, del <a href="https://aaramirez.github.io/nms/temario.html" target="_blank" rel="noopener">curso NMS</a>.</p></div></section>
+<section><h2>La deriva: lo que alguien cambió a mano</h2><div class="prose"><p>Un sábado a las 3:10, Rodrigo, el ingeniero de guardia del <b>NOC</b> (<i>Network Operations Center</i>, centro de operaciones de la red), atiende una tormenta de sesiones y baja a mano, por consola, el límite de sesiones nuevas por segundo de <code>BNG-NORTE-1</code>. Funciona: la tormenta se calma. El lunes, nadie se acuerda. La configuración del equipo ya no es la del repositorio. A esa diferencia se le llama <b>deriva</b> (<i>configuration drift</i>), y es inevitable: siempre habrá emergencias, pruebas olvidadas y cambios hechos por alguien que no conocía el repositorio.</p><p>Lo que no puede pasar es que la deriva sea invisible. Cada noche, un proceso pide a cada BNG su configuración viva (<code>get-config</code> sobre <code>running</code>, como en el capítulo 11), la compara con la que generaría el repositorio y publica las diferencias. El oficio está en clasificarlas, y hay tres clases:</p><ol class="steps"><li><span><b>Ruido.</b> Diferencias que no son cambios: el equipo agrega valores por defecto que la plantilla no escribe, ordena las líneas a su manera o guarda una fecha de modificación. Se <b>normalizan</b> antes de comparar (ordenar, quitar lo que el equipo agrega solo) para que no tapen lo importante. El <a href="https://aaramirez.github.io/gestores-de-olt/11-reconciliacion-y-deriva.html" target="_blank" rel="noopener">curso Gestores de OLT</a> dedica un capítulo a esa normalización con las OLT.</span></li><li><span><b>Un cambio que debe quedar.</b> El de Rodrigo era bueno: la tormenta mostró que el límite estaba alto. Se <b>incorpora</b>: alguien abre una solicitud de cambio que lleva el valor nuevo a los datos del repositorio, para los dos BNG del par, y la tubería lo procesa como cualquier otro.</span></li><li><span><b>Un cambio que no debe quedar.</b> Una prueba que alguien olvidó deshacer, un valor equivocado, un cambio sin dueño. Se <b>corrige</b>: se vuelve a aplicar la configuración del repositorio, con la misma tubería y el mismo commit confirmado.</span></li></ol><p>La decisión entre incorporar y corregir no es técnica: depende de quién hizo el cambio, por qué y si hay un registro (un ticket del incidente, una nota de guardia). Por eso el detector de deriva no corrige solo; muestra la diferencia con el contexto que tenga y deja la decisión a una persona. Lo que sí hace solo es <b>insistir</b>: una deriva sin decidir aparece en el reporte de cada noche hasta que alguien la resuelve.</p></div><div class="lab" id="12-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Detector de deriva</h3></div><p class="hint">Compara la configuración viva de <code>BNG-NORTE-1</code> y <code>BNG-NORTE-2</code> con la del repositorio. Para cada diferencia, lee el contexto (quién, cuándo, si hay ticket) y decide: incorporar al repositorio, corregir en el equipo o ignorar como ruido. Al final, mira cómo quedan los dos equipos y el repositorio, y qué consecuencias tuvo cada decisión.</p><style>
+[id="12-lab-2"] .a12b-lista{display:grid;gap:10px}
+[id="12-lab-2"] .a12b-d{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--card);display:grid;gap:6px}
+[id="12-lab-2"] .a12b-d.bien{border-color:var(--good);background:var(--good-soft)}
+[id="12-lab-2"] .a12b-d.mal{border-color:var(--warm);background:var(--warm-soft)}
+[id="12-lab-2"] .a12b-cab{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;font:600 .86rem var(--f-display)}
+[id="12-lab-2"] .a12b-cab code{font-size:.8rem}
+[id="12-lab-2"] .a12b-dif{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:6px;font:12px/1.4 var(--f-mono)}
+[id="12-lab-2"] .a12b-dif div{background:var(--paper);border-radius:6px;padding:5px 8px;overflow-wrap:anywhere}
+[id="12-lab-2"] .a12b-dif i{font:600 11px var(--f-display);font-style:normal;color:var(--muted);display:block}
+[id="12-lab-2"] .a12b-ctx{font:.86rem/1.4 var(--f-body);color:var(--muted)}
+[id="12-lab-2"] .a12b-op{display:flex;flex-wrap:wrap;gap:6px}
+[id="12-lab-2"] .a12b-op button{font-size:.8rem;padding:4px 10px}
+[id="12-lab-2"] .a12b-fb{font:.86rem/1.4 var(--f-body)}
+</style>
+<div class="a12b-lista" id="a12b-lista"></div>
+<div class="btns"><button type="button" id="a12b-ap">Aplicar las decisiones</button><button type="button" id="a12b-rei">Empezar de nuevo</button></div>
+<div class="readout texto" id="a12b-out" aria-live="polite"></div>
+<p class="hint">Es el reporte de deriva del lunes a las 6:00. «Incorporar» abre una solicitud de cambio que lleva el valor vivo al repositorio; «corregir» vuelve a aplicar la configuración del repositorio por la tubería; «ignorar» agrega una regla de normalización para que la diferencia no vuelva a aparecer.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Provoca una deriva en el BNG simulado y encuéntrala</h3></div><p>Vas a cambiar a mano la configuración del BNG simulado, como lo haría alguien de guardia por consola, y a pedirle al proyecto que la compare con el repositorio. Necesitas el proyecto <code>politicas-bng-ejemplo</code> instalado como dice su <code>README.md</code>, con su entorno virtual activado.</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-c"># Terminal 1: el BNG simulado (queda corriendo)</div><div class="cmd-l"><code>python -m bng_simulado --nombre BNG-NORTE-1 --marca X --secreto secreto-norte-1 --coa 3799 --netconf 8302</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-c"># Terminal 2: aplica el repositorio, cambia algo a mano y compara</div><div class="cmd-l"><code>python -m config_bng aplicar --bng BNG-NORTE-1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m bng_simulado.control a-mano perfil/PLAN-500/bajada-kbps 600000</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m config_bng deriva --bng BNG-NORTE-1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m config_bng diff --bng BNG-NORTE-1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-c"># Terminal 2: corrige el equipo y vuelve a comparar</div><div class="cmd-l"><code>python -m config_bng aplicar --bng BNG-NORTE-1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m config_bng deriva --bng BNG-NORTE-1</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Después del primer <code>aplicar</code>, el BNG simulado tiene exactamente la configuración del repositorio, aplicada con commit confirmado.</span></li><li><span><code>a-mano</code> sube la bajada de <code>PLAN-500</code> a 600 000 kbps sin pasar por el repositorio: es el cambio «de guardia».</span></li><li><span>Lee el reporte de <code>deriva</code> (qué hoja cambió, cuánto vale en el repositorio y cuánto en el equipo) y el de <code>diff</code>, que muestra la misma diferencia como líneas de configuración.</span></li><li><span>Corrige con el segundo <code>aplicar</code> y compara otra vez. Para practicar el otro camino, repite el cambio a mano y, en lugar de corregir, sube la bajada en <code>config_bng/datos/comun.yaml</code>: la deriva también desaparece (después, deja el archivo como estaba).</span></li></ol><p><b>Qué observar:</b> la deriva aparece como una sola diferencia, <code>/perfil[PLAN-500]/bajada-kbps: repositorio 500000, BNG 600000</code>, y desaparece por cualquiera de los dos caminos: corrigiendo el equipo o incorporando el valor al repositorio. Fíjate en que incorporarlo en <code>comun.yaml</code> sube el plan en todos los BNG, no solo en uno: esa es una decisión de negocio, no de guardia. Lo que no debería pasar es dejar la deriva ahí: un <code>PLAN-500</code> de 600 Mbps en un solo BNG del par hace que el plan de Elena cambie de velocidad el día que su sesión pase al gemelo. Hay más ejemplos en <code>soluciones/cap12/</code>.</p></div></section>
+<section><h2>Volver atrás: la versión anterior siempre a un comando</h2><div class="prose"><p>Todo el camino anterior reduce la probabilidad de un error, pero no la lleva a cero. Lo que falta es que volver atrás sea <b>aburrido</b>: rápido, probado y sin decisiones a mano. Hay cuatro maneras, de la más rápida a la más lenta:</p><ol class="steps"><li><span><b>Dentro del plazo del commit confirmado</b>, <code>cancel-commit</code>, o simplemente dejar que el plazo venza. Es instantáneo y lo hace el equipo.</span></li><li><span><b>Aplicar la versión anterior del repositorio.</b> Como cada configuración generada sale de un commit de <b>Git</b>, el sistema de control de versiones del repositorio, la versión de ayer está siempre disponible: se vuelven los datos a esa versión, el programa de despliegue la genera de nuevo y la aplica, con commit confirmado, por el mismo camino que cualquier cambio. En el proyecto del curso, son dos comandos: <code>git checkout</code> de la versión anterior de <code>config_bng/datos/</code> y <code>python -m config_bng aplicar</code>. Después, en el repositorio, un <code>git revert</code> del cambio deja la historia en orden: queda registrado que el cambio entró y que se deshizo, y por qué.</span></li><li><span><b>La vuelta atrás del propio equipo.</b> Muchos BNG guardan sus últimas configuraciones y tienen un comando para volver a una de ellas. Sirve cuando el programa de despliegue no puede llegar al equipo, pero se sale del repositorio: después hay que reconciliar.</span></li><li><span><b>Ir a la central</b> con un cable de consola. Es lo que todo lo anterior existe para evitar.</span></li></ol></div><figure class="fig fig-comparacion" id="12-diagrama-3"><div class="lienzo"><svg viewBox="0 0 960 330" style="min-width:760px" role="img" aria-label="Cuatro maneras de volver atrás, de la más rápida a la más lenta, con cuánto tarda, quién la hace y qué deja pendiente: cancel-commit o dejar vencer el plazo, en segundos y por el equipo; aplicar la versión anterior del repositorio, en un par de minutos por la tubería; la vuelta atrás del propio equipo, en minutos por consola, que deja el repositorio desalineado; e ir a la central con un cable de consola, en horas, el último recurso">
+  <defs>
+    <style>
+      .a123-ok{fill:var(--good-soft);stroke:var(--good);stroke-width:1}
+      .a123-no{fill:var(--warm-soft);stroke:var(--warm);stroke-width:1}
+    </style>
+  </defs>
+  <g class="t t-s t-b t-m">
+    <text x="320" y="30">Cuánto tarda</text><text x="480" y="30">Quién la hace</text><text x="680" y="30">Qué deja pendiente</text>
+  </g>
+  <g class="t t-s">
+    <rect x="10" y="44" width="940" height="56" rx="8" class="a123-ok"/>
+    <text x="24" y="68" class="t-b">1 · <tspan class="t-mono">cancel-commit</tspan> o vencer el plazo</text><text x="24" y="86" class="t-m">solo mientras el commit está a prueba</text>
+    <text x="320" y="76">segundos</text><text x="480" y="76">el propio BNG</text><text x="680" y="76">nada: el equipo queda como estaba</text>
+
+    <rect x="10" y="110" width="940" height="56" rx="8" class="a123-ok"/>
+    <text x="24" y="134" class="t-b">2 · aplicar la versión anterior</text><text x="24" y="152" class="t-m">del repositorio, siempre disponible</text>
+    <text x="320" y="142">un par de minutos</text><text x="480" y="142">la tubería, con</text><text x="480" y="156">commit confirmado</text><text x="680" y="142">un <tspan class="t-mono">git revert</tspan> que registre por qué</text>
+
+    <rect x="10" y="176" width="940" height="56" rx="8" class="caja"/>
+    <text x="24" y="200" class="t-b">3 · la vuelta atrás del equipo</text><text x="24" y="218" class="t-m">configuraciones guardadas en el BNG</text>
+    <text x="320" y="208">minutos</text><text x="480" y="208">una persona,</text><text x="480" y="222">por consola</text><text x="680" y="208">el repositorio quedó desalineado:</text><text x="680" y="222">reconciliar</text>
+
+    <rect x="10" y="242" width="940" height="56" rx="8" class="a123-no"/>
+    <text x="24" y="266" class="t-b">4 · ir a la central</text><text x="24" y="284" class="t-m">con un cable de consola</text>
+    <text x="320" y="274">horas</text><text x="480" y="274">un técnico en la</text><text x="480" y="288">central Norte</text><text x="680" y="274">todo: es lo que lo demás evita</text>
+  </g>
+  <text x="480" y="320" text-anchor="middle" class="t t-s t-m">Un camino de vuelta que nunca se ensayó no es un camino: se practica en el laboratorio y, con un cambio inofensivo, en producción.</text>
+</svg></div><figcaption><b>Cuatro maneras de volver atrás.</b> Cuatro filas, de la más rápida a la más lenta: <code>cancel-commit</code> o dejar vencer el plazo (segundos, la hace el equipo, solo dentro del plazo); aplicar la versión anterior del repositorio (un par de minutos, por la tubería, siempre disponible si el equipo responde); la vuelta atrás del propio equipo (minutos, por consola, deja el repositorio desalineado); e ir a la central con un cable de consola (horas, una persona en la central, el último recurso). Para cada una, tres columnas: cuánto tarda, quién la hace y qué deja pendiente. Las dos primeras en verde, la tercera en blanco y la cuarta en naranja.</figcaption></figure><div class="prose"><p>La regla de oro es practicarlo. Un camino de vuelta que nunca se usó no es un camino: es una esperanza. Fibra Ejemplo hace un ensayo de vuelta atrás en el laboratorio cada vez que cambia la versión del programa de despliegue, y uno en producción, con un cambio inofensivo, una vez por trimestre.</p></div><div class="caso"><b>Un caso real</b><p>Un operador FTTH de la región desplegaba los cambios de configuración en sus BNG con un programa que aplicaba a todos los equipos a la vez, de noche, para terminar rápido. Un cambio en los perfiles de velocidad tenía un error que solo aparecía con sesiones reales: el perfil de portal de pago quedaba sin la lista de destinos permitidos. Esa noche, todos los clientes suspendidos de todas las centrales quedaron sin poder entrar ni siquiera al portal para pagar, y a la mañana siguiente las llamadas a atención se multiplicaron. El operador cambió dos cosas: el despliegue pasó a ser por etapas, empezando por el gemelo de respaldo de una sola central, y la verificación posterior agregó una prueba concreta, una sesión simulada en estado suspendido que tiene que poder abrir el portal.</p></div><div class="ml"><b>En la práctica</b><p>Para el resto del operador, este camino se ve como un calendario predecible: los cambios de configuración de los BNG salen en ventanas conocidas, de madrugada, un par de equipos por noche, y cada uno queda registrado con su solicitud, su aprobación y sus números de antes y después. Si atención recibe a la mañana siguiente una ola de llamadas de una zona, el NOC puede ver en un minuto si hubo un cambio esa noche, en qué equipo y quién lo aprobó, y volver atrás con un comando mientras se investiga. Y cuando un cambio sale mal, la pregunta del día siguiente no es «¿quién fue?», sino «¿qué prueba temprana agregamos para que no vuelva a pasar?».</p></div><div class="prose"><p>La segunda etapa de Las Acacias entró en los dos BNG en dos noches distintas, sin que ningún cliente lo notara. La idea con la que cierra este capítulo, y la parte 4 del curso, es esta: <b>ningún cambio llega a producción sin pasar por pruebas, un equipo de respaldo y una verificación con números.</b></p></div><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué tipo de error atrapan las pruebas de los datos que no puede atrapar un modelo YANG?</summary><p>Las reglas que miran varios datos a la vez: que dos pools no se pisen, que las IP fijas queden fuera de los pools, que los perfiles del contrato existan en todos los BNG o que los dos BNG de un par tengan las mismas zonas.</p></details><details><summary>¿Para qué sirven las pruebas de archivo dorado?</summary><p>Para proteger las plantillas: guardan la configuración esperada de cada BNG y fallan si una plantilla cambiada produce otra cosa, de modo que la revisión muestra el efecto exacto del cambio en cada equipo.</p></details><details><summary>¿Por qué el despliegue empieza por el BNG que está en espera y no por el activo?</summary><p>Porque si la configuración nueva tiene un problema, las sesiones de esa zona las sigue atendiendo el activo con la configuración conocida, y nadie lo nota. Recién después de verificar y observar el gemelo se toca el activo.</p></details><details><summary>¿Por qué no se cambian los dos BNG de un par en la misma ventana de mantenimiento?</summary><p>Para que siempre quede un equipo con la configuración conocida, que pueda tomar las sesiones si el cambio resulta malo.</p></details><details><summary>Una verificación con números falla a los diez minutos de confirmar el cambio. ¿Sirve <code>cancel-commit</code>? ¿Qué se hace?</summary><p>No: el commit ya se confirmó y no hay nada pendiente. Se aplica la versión anterior del repositorio por la tubería, con commit confirmado, y después se registra la vuelta atrás con un <code>git revert</code>.</p></details><details><summary>¿Cuáles son las tres clases de deriva y qué se hace con cada una?</summary><p>El ruido (valores por defecto, orden, fechas), que se normaliza e ignora; el cambio que debe quedar, que se incorpora al repositorio con una solicitud de cambio; y el cambio que no debe quedar, que se corrige volviendo a aplicar la configuración del repositorio.</p></details></div><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es un despliegue «canario» y de dónde viene el nombre?<small>Pista: busca «canary deployment origen».</small></li><li>¿Qué diferencia hay entre integración continua, entrega continua y despliegue continuo?<small>Pista: busca «continuous integration delivery deployment diferencias».</small></li><li>¿Qué es Batfish y cómo puede analizar una configuración de red sin aplicarla a ningún equipo?<small>Pista: busca «Batfish network configuration analysis».</small></li><li>¿Qué es un análisis posterior sin culpables (<i>blameless postmortem</i>) y por qué lo usan los equipos de operación?<small>Pista: busca «blameless postmortem SRE».</small></li><li>¿Cómo se define una topología en containerlab y qué sistemas de red virtuales soporta?<small>Pista: busca «containerlab topology file kinds».</small></li></ol></div><div class="vids"><span>Para saber más</span><a class="vid" href="https://containerlab.dev/" target="_blank" rel="noopener">containerlab, laboratorios de red con contenedores (inglés) <small>herramienta</small></a><a class="vid" href="https://aaramirez.github.io/bng/10-escala-y-alta-disponibilidad.html" target="_blank" rel="noopener">Escala y alta disponibilidad, capítulo del curso BNG <small>lectura</small></a><a class="vid" href="https://aaramirez.github.io/gestores-de-olt/11-reconciliacion-y-deriva.html" target="_blank" rel="noopener">Reconciliación y deriva, capítulo del curso Gestores de OLT <small>lectura</small></a><a class="vid" href="https://aaramirez.github.io/telco/31-el-noc.html" target="_blank" rel="noopener">El NOC, capítulo 31 de Cómo funciona un telco <small>lectura</small></a><a class="vid" href="https://www.rfc-editor.org/rfc/rfc6241" target="_blank" rel="noopener">RFC 6241: NETCONF, con el commit confirmado (inglés) <small>norma</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const ET=[
+    {k:'1',n:'1 Formato',d:'YAML y plantillas'},
+    {k:'2',n:'2 Datos',d:'pruebas con pytest',t:1},
+    {k:'3',n:'3 Generar',d:'archivos dorados',t:1},
+    {k:'4',n:'4 YANG',d:'modelo de la marca',t:1},
+    {k:'5',n:'5 Diff',d:'en la solicitud'},
+    {k:'6',n:'6 Aprobar',d:'otra persona',t:1},
+    {k:'7',n:'7 Laboratorio',d:'BNG virtuales',t:1},
+    {k:'8',n:'8 Respaldo',d:'BNG-NORTE-2',v:1},
+    {k:'9',n:'9 Principal',d:'BNG-NORTE-1'}];
+  const ERR={
+    ninguno:{c:[],prod:''},
+    tab:{c:['1'],m:{'1':'El YAML no se puede leer: «found character \\t that cannot start any token», línea 14. Se arregla en un minuto.'}},
+    solapa:{c:['2'],m:{'2':'test_ningun_pool_se_pisa: ACACIAS-2-CGN (100.64.14.0/23) pisa a ACACIAS-CGN (100.64.12.0/22).'},
+      prod:'El pool nuevo entra en los dos BNG. Semanas después, cuando el pool viejo se llena, el BNG empieza a prestar direcciones repetidas: dos casas con la misma IP y reclamos imposibles de diagnosticar.'},
+    perfil:{c:['2','7','8v'],m:{'2':'test_perfiles_del_contrato_en_todos: a BNG-NORTE-2 le falta PLAN-500.','7':'En el laboratorio, una sesión de prueba con PLAN-500 abre sin perfil en LAB-BNG-NORTE-2.','8v':'La verificación de BNG-NORTE-2 encuentra sesiones nuevas sin perfil: vuelta atrás.'},
+      prod:'Nadie lo nota hasta la próxima falla de BNG-NORTE-1: las casas de Las Acacias pasan al gemelo y las de PLAN-500 quedan sin perfil.'},
+    rango:{c:['4','7','8'],m:{'4':'Validación YANG: bajada 50000000 fuera del rango 64..10000000.','7':'LAB-BNG-NORTE-2 rechaza el edit-config con un rpc-error invalid-value. Nada se aplicó.','8':'BNG-NORTE-2 rechaza el edit-config con un rpc-error invalid-value. Nada se aplicó, pero se perdió la ventana.'}},
+    sur:{c:['3','6'],m:{'3':'Archivo dorado: la configuración generada de BNG-SUR-1 cambió (−1 línea: PLAN-200) y este cambio no debía tocarla.','6':'Quien revisa ve en el diff «BNG-SUR-1: −1 línea» en un cambio que era de la central Norte, y no lo aprueba.'},
+      prod:'El próximo despliegue en la central Sur borra PLAN-200 de BNG-SUR-1: las sesiones de Los Pinos con ese plan quedan sin perfil al reconectarse.'},
+    secreto:{c:['8v'],m:{'8v':'Tras aplicar en BNG-NORTE-2, los Access-Request de sus propias zonas no reciben respuesta: los rechazos y los reintentos se disparan. Cancel-commit dentro del plazo: vuelta atrás en segundos.'},
+      prod:'BNG-NORTE-2 queda con un secreto que RADIUS no conoce. Sus sesiones abiertas siguen, pero ninguna casa nueva de sus zonas puede conectarse, y en la próxima falla de BNG-NORTE-1 nadie de Las Acacias podría reconectar.'},
+    portal:{c:['7','8v'],m:{'7':'En el laboratorio, la sesión de prueba en estado suspendido no puede abrir el portal de pago.','8v':'La verificación de BNG-NORTE-2 incluye una sesión suspendida de prueba: no llega al portal. Vuelta atrás.'},
+      prod:'Todos los clientes suspendidos quedan sin poder entrar ni siquiera al portal para pagar. A la mañana siguiente, las llamadas a atención se multiplican.'}
+  };
+  const apag={};let corriendo=false;
+  function dibujar(estado){
+    $('#a12a-tub').innerHTML=ET.map(e=>{
+      const off=(e.t&&apag[e.k])||(e.v&&apag.v);
+      const st=estado[e.k]||'';
+      const cls=st||(e.t&&apag[e.k]?'apagada':'');
+      const chk=e.t?'<label><input type="checkbox" data-k="'+e.k+'" '+(apag[e.k]?'':'checked')+'> activa</label>':(e.v?'<label><input type="checkbox" data-k="v" '+(apag.v?'':'checked')+'> verificar</label>':'');
+      const txt=st==='ok'?'✓ pasó':st==='falla'?'✗ se detiene':st==='corre'?'…':(e.t&&apag[e.k]?'apagada':'');
+      return '<div class="a12a-et '+cls+'"><b>'+e.n+'</b><span>'+e.d+'</span>'+chk+'<span class="est">'+txt+'</span></div>';
+    }).join('');
+    document.querySelectorAll('[id="12-lab-1"] .a12a-et input').forEach(c=>c.addEventListener('change',()=>{apag[c.dataset.k]=!c.checked;dibujar({});$('#a12a-out').innerHTML='<span>Etapas cambiadas. Vuelve a correr la tubería.</span>';}));
+  }
+  function correr(){
+    if(corriendo)return;corriendo=true;
+    const e=document.querySelector('[id="12-lab-1"] input[name="a12a-e"]:checked').value, er=ERR[e];
+    const estado={};let i=0;
+    const lento=!window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    function paso(){
+      if(i>=ET.length){fin(null);return;}
+      const et=ET[i];
+      if(et.t&&apag[et.k]){i++;paso();return;}
+      const atrapa=er.c.indexOf(et.k)>=0?et.k:(et.v&&!apag.v&&er.c.indexOf(et.k+'v')>=0?et.k+'v':null);
+      if(atrapa){estado[et.k]='falla';dibujar(estado);fin(atrapa,et);return;}
+      estado[et.k]='ok';dibujar(estado);i++;
+      if(lento)setTimeout(paso,220);else paso();
+    }
+    function fin(k,et){
+      corriendo=false;
+      let o;
+      if(k){const n=+et.k;
+        o='<span class="'+(n<=6?'ok':'warn')+'">Se detuvo en la etapa '+et.n+'.</span><span>'+er.m[k]+'</span>';
+        o+='<span>'+(n<=5?'Ningún equipo se tocó: costó un mensaje rojo en la solicitud.':n===6?'Ningún equipo se tocó: lo atrapó una persona.':n===7?'Solo se tocó el laboratorio.':'Se tocó BNG-NORTE-2, el gemelo en espera para Las Acacias, y volvió atrás. BNG-NORTE-1 nunca cambió.')+'</span>';
+        const otras=er.c.filter(x=>x!==k).map(x=>'etapa '+x.replace('v',' (verificar)'));
+        if(otras.length)o+='<span>Si esta etapa no existiera, lo habría atrapado: '+otras.join(', ')+'.</span>';
+        else if(er.prod)o+='<span class="warn">Es la única etapa que lo ve. Sin ella: '+er.prod+'</span>';
+      }else if(e==='ninguno')o='<span class="ok">El cambio pasó las nueve etapas y quedó en los dos BNG, verificado con números.</span>';
+      else o='<span class="warn">El error llegó a producción sin que ninguna etapa lo viera.</span><span>'+er.prod+'</span>';
+      $('#a12a-out').innerHTML=o;
+    }
+    dibujar({});paso();
+  }
+  $('#a12a-run').addEventListener('click',correr);
+  $('#a12a-todas').addEventListener('click',()=>{Object.keys(apag).forEach(k=>delete apag[k]);dibujar({});$('#a12a-out').innerHTML='<span>Todas las etapas encendidas.</span>';});
+  document.querySelectorAll('[id="12-lab-1"] input[name="a12a-e"]').forEach(r=>r.addEventListener('change',()=>{dibujar({});$('#a12a-out').innerHTML='<span>Error elegido. Aprieta «Correr la tubería».</span>';}));
+  dibujar({});
+  $('#a12a-out').innerHTML='<span>Elige un error y aprieta «Correr la tubería».</span>';
+})();
+</script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const D=[
+    {bng:'BNG-NORTE-1',que:'límite de sesiones nuevas',repo:'limite-sesiones-nuevas 1000/s',vivo:'limite-sesiones-nuevas 400/s',
+     ctx:'Rodrigo, guardia del NOC, sábado 3:10, por consola. Nota en el incidente INC-2207: «tormenta de sesiones tras un corte de luz en la central Norte; bajé el límite y se estabilizó».',ok:'inc',
+     fb:{inc:'Bien: el cambio de guardia era bueno y tenía registro. La solicitud lo lleva a los datos de los dos BNG del par, porque BNG-NORTE-2 tiene que aguantar la misma tormenta.',cor:'Volviste a 1000/s: la próxima tormenta se repite y Rodrigo tendrá que hacer el mismo cambio a las 3 de la mañana.',ign:'Queda una deriva sin dueño, y el gemelo con otro límite: el día que pasen las sesiones a BNG-NORTE-2, la tormenta vuelve.'}},
+    {bng:'BNG-NORTE-1',que:'perfil PLAN-500',repo:'bajada 500000 kbps',vivo:'bajada 600000 kbps',
+     ctx:'Sin registro. La configuración del equipo dice que cambió hace tres semanas, de madrugada. Nadie lo reconoce.',ok:'cor',
+     fb:{cor:'Bien: un plan comercial no cambia sin una decisión comercial. Además, un PLAN-500 distinto en un solo BNG cambia la velocidad de Elena el día que su sesión pase al gemelo.',inc:'Subiste el plan de 500 a 600 Mbps para todos los clientes del operador sin que nadie del negocio lo decidiera.',ign:'Las casas de Las Acacias con PLAN-500 navegan a 600 en BNG-NORTE-1 y a 500 en BNG-NORTE-2: reclamos de «mi velocidad cambia sola».'}},
+    {bng:'BNG-NORTE-1',que:'valor por defecto',repo:'(la plantilla no lo escribe)',vivo:'mtu 1500',
+     ctx:'El equipo agrega solo el valor por defecto de la interfaz al guardar su configuración. Aparece en todos los BNG de la marca X.',ok:'ign',
+     fb:{ign:'Bien: es ruido. Una regla de normalización quita los valores por defecto antes de comparar y la diferencia no vuelve a tapar las importantes.',inc:'Agregaste al repositorio un valor que el equipo ya usa por defecto: no daña, pero ensucia los datos de todos los BNG.',cor:'La tubería «corrige» y el equipo vuelve a agregar la línea al guardar: la diferencia aparece cada noche, para siempre.'}},
+    {bng:'BNG-NORTE-2',que:'orden y comentario',repo:'perfiles antes que pools',vivo:'pools antes que perfiles · «! guardado 2026-11-28 02:14»',
+     ctx:'El equipo reordena los bloques y agrega la fecha de guardado en un comentario. No cambia nada de lo que hace.',ok:'ign',
+     fb:{ign:'Bien: ruido. Se compara por contenido, ordenado y sin comentarios del equipo.',inc:'Copiaste al repositorio una fecha que cambia cada vez que se guarda: la próxima noche habrá otra diferencia.',cor:'No había nada que corregir: el equipo vuelve a ordenar los bloques a su manera.'}},
+    {bng:'BNG-NORTE-2',que:'servidor RADIUS de más',repo:'radius-1 y radius-2',vivo:'+ servidor 10.10.1.23 (radius-3)',
+     ctx:'Ramiro probó un servidor RADIUS nuevo hace dos meses. El ticket de la prueba está cerrado; el servidor 10.10.1.23 ya no existe.',ok:'cor',
+     fb:{cor:'Bien: un servidor que ya no existe, en la lista de un BNG, es una puerta abierta: si alguien levanta algo en esa dirección, recibe pedidos de autenticación con el secreto del BNG.',inc:'Agregaste a los datos un servidor que no existe: el BNG le mandará pedidos que nunca contestará, y si alguien ocupa esa dirección, recibe pedidos RADIUS.',ign:'La prueba olvidada queda para siempre en un equipo de producción.'}},
+    {bng:'BNG-NORTE-2',que:'quién puede mandar CoA',repo:'coa permitir-desde 10.10.20.31, 10.10.20.32 (el servicio de órdenes)',vivo:'coa permitir-desde 0.0.0.0/0',
+     ctx:'Sin registro. Coincide con la visita de un proveedor que hizo pruebas en la central hace un mes.',ok:'cor',
+     fb:{cor:'Bien, y urgente: con 0.0.0.0/0, cualquiera que llegue a la red de gestión y conozca el secreto puede cortar o cambiar sesiones. Solo el servicio de órdenes manda CoA (capítulo 14).',inc:'Abriste el CoA a cualquier dirección en todos los BNG del par: un riesgo de seguridad grave.',ign:'El BNG sigue aceptando CoA desde cualquier dirección. Es exactamente el tipo de hallazgo que no puede esperar.'}}
+  ];
+  const ET={inc:'Incorporar',cor:'Corregir',ign:'Ignorar (ruido)'};
+  let dec={}, aplicado=false;
+  function pinta(){
+    $('#a12b-lista').innerHTML=D.map((d,i)=>{
+      const cls=aplicado&&dec[i]?(dec[i]===d.ok?'bien':'mal'):'';
+      return '<div class="a12b-d '+cls+'"><div class="a12b-cab"><code>'+d.bng+'</code><span>'+d.que+'</span></div>'+
+        '<div class="a12b-dif"><div><i>repositorio</i>'+d.repo+'</div><div><i>equipo (vivo)</i>'+d.vivo+'</div></div>'+
+        '<div class="a12b-ctx">'+d.ctx+'</div>'+
+        '<div class="a12b-op btns" role="group" aria-label="Decisión para '+d.que+'">'+Object.keys(ET).map(k=>'<button type="button" data-i="'+i+'" data-k="'+k+'" aria-pressed="'+(dec[i]===k)+'"'+(aplicado?' disabled':'')+'>'+ET[k]+'</button>').join('')+'</div>'+
+        (aplicado&&dec[i]?'<div class="a12b-fb">'+d.fb[dec[i]]+'</div>':'')+'</div>';
+    }).join('');
+    document.querySelectorAll('[id="12-lab-2"] .a12b-op button').forEach(b=>b.addEventListener('click',()=>{dec[b.dataset.i]=b.dataset.k;pinta();resumen();}));
+  }
+  function resumen(){
+    const n=Object.keys(dec).length;
+    if(!aplicado){$('#a12b-out').innerHTML='<span>Decisiones tomadas: '+n+' de '+D.length+'.</span>'+(n<D.length?'<span>Una deriva sin decidir vuelve a aparecer mañana en el reporte.</span>':'<span>Listo para aplicar.</span>');return;}
+    const bien=D.filter((d,i)=>dec[i]===d.ok).length;
+    const cuenta=k=>Object.values(dec).filter(v=>v===k).length;
+    let o='<span class="big">'+bien+' de '+D.length+' decisiones como las tomaría el equipo de Fibra Ejemplo</span>';
+    o+='<span>Repositorio: '+cuenta('inc')+' solicitud(es) de cambio nueva(s). Equipos: '+cuenta('cor')+' corrección(es) por la tubería, con commit confirmado. Normalización: '+cuenta('ign')+' regla(s) nueva(s).</span>';
+    if(n<D.length)o+='<span class="warn">'+(D.length-n)+' diferencia(s) sin decidir: mañana vuelven al reporte.</span>';
+    const cr=D.findIndex(d=>d.que==='quién puede mandar CoA');
+    if(dec[cr]!=='cor')o+='<span class="warn">El CoA abierto a cualquier dirección sigue ahí: es lo primero que había que corregir.</span>';
+    $('#a12b-out').innerHTML=o;
+  }
+  $('#a12b-ap').addEventListener('click',()=>{aplicado=true;pinta();resumen();});
+  $('#a12b-rei').addEventListener('click',()=>{dec={};aplicado=false;pinta();resumen();});
+  pinta();resumen();
+})();
+</script>
+</body>
+</html>

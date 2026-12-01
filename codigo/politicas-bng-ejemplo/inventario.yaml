@@ -1,0 +1,40 @@
+# Inventario del código de ejemplo: qué BNG y qué servidores RADIUS hay, y en qué puertos.
+# Todo corre en 127.0.0.1. Los secretos NO están aquí: están en secretos.yaml
+# (o en variables de entorno, ver comun/inventario.py).
+#
+# nas_ip es la dirección que el BNG se pone en NAS-IP-Address (192.0.2.0/24 es
+# un bloque reservado para documentación, RFC 5737). Como en tu computadora
+# todos los BNG salen de 127.0.0.1, el servidor RADIUS reconoce a cada uno
+# por su NAS-Identifier y verifica la firma con el secreto de ese BNG.
+
+bng:
+  BNG-NORTE-1:
+    marca: X
+    rol: principal
+    par: BNG-NORTE-2
+    nas_ip: 192.0.2.11
+    coa: 3799
+    netconf: 8302
+    control: 8091
+  BNG-NORTE-2:
+    marca: X
+    rol: respaldo
+    par: BNG-NORTE-1
+    nas_ip: 192.0.2.12
+    coa: 3800
+    netconf: 8303
+    control: 8092
+  BNG-SUR-1:
+    marca: Y
+    rol: principal
+    nas_ip: 192.0.2.21
+    coa: 3801
+    netconf: 8304
+    control: 8093
+
+radius:
+  radius-1: {auth: 1812, acct: 1813}
+  radius-2: {auth: 1822, acct: 1823}
+
+ordenes:
+  puerto: 8000

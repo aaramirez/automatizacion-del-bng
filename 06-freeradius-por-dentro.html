@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FreeRADIUS por dentro · Automatizar el BNG: RADIUS, políticas y configuración como código · Automatizar el BNG: RADIUS, políticas y configuración como código</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Cómo se construye el software que gestiona los BNG de un operador: el servidor RADIUS y su base de suscriptores, los atributos de cada fabricante, el servicio que convierte las órdenes del negocio en RADIUS y CoA, la contabilidad, la configuración del BNG como código con plantillas, NETCONF y gNMI, y la escala, la seguridad, las pruebas y la operación de todo eso.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="freeradius-por-dentro">
+<header class="topbar"><a class="brand" href="index.html"><b>Automatizar</b> el BNG</a><span class="eyebrow">Curso visual e interactivo · Telco</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 06 DE 16</span><h1>FreeRADIUS por dentro: secciones, módulos y SQL</h1><p class="lede">El servidor del curso está escrito en Python para que se vea entero. En la operación real, muchos operadores ponen delante un servidor de código abierto y le enseñan a leer su base. Este capítulo abre FreeRADIUS como ejemplo: cómo recorre cada pedido, cómo lee las tablas de SQL y en qué punto conviene delegarle la decisión a tu propio servicio.</p></header>
+<section><div class="prose"><p>Miércoles, 11:00. Ramiro presenta el servidor RADIUS en Python que contesta a <code>BNG-NORTE-1</code> desde hace un mes. Funciona y se entiende. Noelia hace la pregunta incómoda: «¿Y por qué no usamos FreeRADIUS, como medio mundo?». Ramiro no se pone a la defensiva. Abre la documentación de FreeRADIUS al lado de su código y muestra que las cuatro etapas de su servidor se llaman igual que las secciones de FreeRADIUS. No es casualidad: las copió.</p><p>La pregunta de Noelia tiene una respuesta que no es «uno u otro». FreeRADIUS hace muy bien lo que todo servidor RADIUS repite (el protocolo, los diccionarios, las firmas, los clientes, las bases de datos) y deja un lugar exacto para que tú pongas lo que es propio de tu operador. Este capítulo lo recorre por dentro para que sepas dónde está ese lugar.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en una oficina de trámites con ventanillas en fila. Cada persona que llega pasa primero por la puerta, donde un guardia mira si viene de una empresa con convenio. Después, en la primera ventanilla, buscan su expediente en el archivo y anotan qué control le corresponde. En la segunda, otra persona hace ese control: le pide la cédula o la firma. En la tercera, le sellan el papel con lo que le toca y anotan en el libro de salida. Cada ventanilla tiene empleados (uno busca en el archivo de papel, otro llama por teléfono a la oficina central) y cada empleado contesta con una palabra: «listo», «no lo encontré», «rechazado». El jefe de la oficina no hace los trámites: escribe el reglamento que dice en qué orden se pasa y qué se hace con cada respuesta.</p></div><div class="prose"><p>En FreeRADIUS, el guardia es la lista de <b>clientes RADIUS</b>, las ventanillas son las <b>secciones</b> (<i>sections</i>), los empleados son los <b>módulos</b> (<i>modules</i>) y el reglamento es la configuración, escrita en un lenguaje propio llamado <code>unlang</code>.</p></div></section>
+<section><h2>Por qué FreeRADIUS como ejemplo</h2><div class="prose"><p><b>FreeRADIUS</b> es un servidor RADIUS de <b>código abierto</b> (<i>open source</i>), publicado con licencia GPL desde 1999. Su propio proyecto dice que es el más usado del mundo, y es fácil de creer: corre detrás de redes de universidades, de proveedores de Internet de todos los tamaños y de redes Wi-Fi de empresas. En este curso aparece como <b>ejemplo público del mercado</b> por tres razones prácticas:</p><ul><li><b>Es público.</b> El código, los diccionarios de cientos de fabricantes y los archivos de configuración de ejemplo están en GitHub. Cualquier cosa que este capítulo afirme, la puedes comprobar leyendo un archivo.</li><li><b>Está bien documentado.</b> La documentación oficial de la versión estable, la <b>3.2</b>, explica cada sección y cada módulo, y los archivos de configuración traen comentarios largos que son documentación en sí mismos.</li><li><b>Es el modelo de los demás.</b> Muchos servidores comerciales y plataformas de gestión de proveedores de Internet usan los mismos conceptos (secciones, tablas de chequeo y de respuesta, grupos) y algunos son FreeRADIUS con una interfaz encima.</li></ul><p>Hay una versión 4 en desarrollo, con cambios grandes en la configuración. Todo lo de este capítulo es de la 3.2, que es la que se instala hoy desde los paquetes de cualquier distribución de Linux.</p><p>El protocolo RADIUS en sí, y cómo montar un FreeRADIUS paso a paso, están en el curso <a href="https://aaramirez.github.io/radius-y-aaa/temario.html" target="_blank" rel="noopener">RADIUS y AAA</a>. Aquí interesa otra cosa: cómo encaja FreeRADIUS con la base de suscriptores del capítulo <a href="05-el-modelo-del-suscriptor.html">El modelo de datos del suscriptor</a> y con el código del operador.</p></div></section>
+<section><h2>El recorrido de un pedido: authorize, authenticate, post-auth y accounting</h2><div class="prose"><p>La configuración de FreeRADIUS se organiza en <b>servidores virtuales</b> (<i>virtual servers</i>): archivos que dicen qué hacer con los pedidos que llegan por ciertos puertos. El de fábrica se llama <code>default</code> y vive en <code>raddb/sites-available/default</code>. Adentro tiene una sección por etapa del trabajo, y cada sección es una lista de módulos que se ejecutan en orden.</p><p>Un Access-Request recorre tres secciones:</p><ol class="steps"><li><span><b><code>authorize</code></b> (autorizar) <b>busca y prepara.</b> A pesar del nombre, aquí no se decide nada todavía: los módulos buscan al usuario (en un archivo, en SQL, en un directorio), traen lo que se sabe de él y, sobre todo, anotan <b>cómo</b> hay que comprobar su identidad. Esa anotación es un atributo interno, <code>Auth-Type</code>, por ejemplo <code>PAP</code> o <code>CHAP</code>. En la configuración de fábrica esta sección corre, entre otros, <code>preprocess</code>, <code>chap</code>, <code>files</code>, <code>sql</code> y, al final, <code>pap</code>.</span></li><li><span><b><code>authenticate</code></b> (autenticar) <b>comprueba.</b> Se ejecuta solo el bloque que corresponde al <code>Auth-Type</code> anotado: el módulo <code>pap</code> compara la clave recibida con la que trajo <code>sql</code>; el módulo <code>chap</code> calcula la respuesta al desafío. Si la prueba falla, el pedido termina en rechazo.</span></li><li><span><b><code>post-auth</code></b> (después de autenticar) <b>sella.</b> Con la identidad comprobada, se hacen los últimos ajustes a la respuesta y se registra el resultado. Si el pedido va a terminar en rechazo, corre un bloque aparte, <code>Post-Auth-Type REJECT</code>, que en la configuración de fábrica guarda el intento fallido en SQL y filtra los atributos que no deben ir en un Access-Reject.</span></li></ol><p>Los registros de contabilidad, que llegan por el otro puerto, pasan por <b><code>preacct</code></b> (preparar la contabilidad) y <b><code>accounting</code></b> (contabilidad), donde un módulo los escribe en un archivo, en SQL o en ambos. El capítulo <a href="09-contabilidad-y-registros.html">Contabilidad y registros</a> se ocupa de qué hacer con ellos.</p></div><figure class="fig fig-flujo" id="06-diagrama-1"><div class="lienzo"><svg viewBox="0 0 960 520" style="min-width:780px" role="img" aria-label="Flujo de un Access-Request a través de FreeRADIUS. BNG-NORTE-1 manda el pedido de Elena al puerto 1812; FreeRADIUS comprueba que el BNG está en la lista de clientes; en authorize el módulo sql consulta la base y trae la clave esperada y los atributos del grupo PLAN-200, y el módulo pap anota Auth-Type PAP; en authenticate pap compara la clave y coincide; en post-auth se registra el resultado; el Access-Accept vuelve al BNG con la política y el pool. Abajo, en gris, el camino del rechazo por Post-Auth-Type REJECT">
+  <defs>
+    <marker id="a61-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+    <marker id="a61-flm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--muted)"/></marker>
+  </defs>
+  <rect x="40" y="14" width="170" height="52" rx="10" class="d-oper"/><text x="125" y="37" text-anchor="middle" class="t t-b">BNG-NORTE-1</text><text x="125" y="55" text-anchor="middle" class="t t-s">cliente RADIUS</text>
+  <rect x="330" y="14" width="200" height="52" rx="10" class="c-apl"/><text x="430" y="37" text-anchor="middle" class="t t-b">FreeRADIUS</text><text x="430" y="55" text-anchor="middle" class="t t-s">servidor virtual default</text>
+  <rect x="610" y="14" width="150" height="52" rx="10" class="caja"/><text x="685" y="37" text-anchor="middle" class="t t-b">Base SQL</text><text x="685" y="55" text-anchor="middle" class="t t-s">radcheck, grupos…</text>
+  <line x1="125" y1="66" x2="125" y2="440" class="vida"/><line x1="430" y1="66" x2="430" y2="440" class="vida"/><line x1="685" y1="66" x2="685" y2="440" class="vida"/>
+
+  <line x1="125" y1="100" x2="428" y2="100" class="ln s-apl" style="stroke-width:2.4" marker-end="url(#a61-fl)"/>
+  <text x="137" y="92" class="t t-s">① Access-Request · User-Name = …xpon 0/5/3:1</text>
+  <rect x="440" y="112" width="250" height="26" rx="6" class="caja"/><text x="450" y="130" class="t t-s">② ¿cliente conocido? ¿firma correcta? sí</text>
+
+  <line x1="430" y1="170" x2="683" y2="170" class="ln s-apl" style="stroke-width:1.8" marker-end="url(#a61-fl)"/>
+  <text x="442" y="163" class="t t-s">③ sql: radcheck, radusergroup…</text>
+  <line x1="685" y1="196" x2="432" y2="196" class="ln s-apl ln-d" style="stroke-width:1.8" marker-end="url(#a61-fl)"/>
+  <text x="675" y="214" text-anchor="end" class="t t-s t-mono">clave esperada · PLAN-200-X</text>
+  <rect x="440" y="226" width="230" height="26" rx="6" class="caja"/><text x="450" y="244" class="t t-s">pap anota Auth-Type := PAP</text>
+
+  <rect x="440" y="276" width="250" height="26" rx="6" class="caja"/><text x="450" y="294" class="t t-s">④ pap compara la clave: coincide</text>
+
+  <line x1="430" y1="330" x2="683" y2="330" class="ln s-apl" style="stroke-width:1.6" marker-end="url(#a61-fl)"/>
+  <text x="442" y="323" class="t t-s">⑤ registra el resultado</text>
+
+  <line x1="428" y1="372" x2="127" y2="372" class="ln s-apl" style="stroke-width:2.4" marker-end="url(#a61-fl)"/>
+  <text x="418" y="364" text-anchor="end" class="t t-s">⑥ Access-Accept</text>
+  <text x="418" y="390" text-anchor="end" class="t t-s t-mono">X-Perfil-Servicio = PLAN-200 · Framed-Pool</text>
+
+  
+  <g class="t t-xs t-b">
+    <path d="M800 86v28" class="ln s-tra" style="stroke-width:3"/><text x="812" y="104" class="k-tra">LA PUERTA</text><text x="812" y="118" class="t-m">clients.conf</text>
+    <path d="M800 154v104" class="ln s-apl" style="stroke-width:3"/><text x="812" y="196" class="k-apl">AUTHORIZE</text><text x="812" y="210" class="t-m">busca y anota cómo</text><text x="812" y="224" class="t-m">comprobar</text>
+    <path d="M800 272v34" class="ln s-apl" style="stroke-width:3"/><text x="812" y="292" class="k-apl">AUTHENTICATE</text><text x="812" y="306" class="t-m">comprueba</text>
+    <path d="M800 318v80" class="ln s-apl" style="stroke-width:3"/><text x="812" y="348" class="k-apl">POST-AUTH</text><text x="812" y="362" class="t-m">sella y registra</text>
+  </g>
+  <line x1="20" y1="440" x2="940" y2="440" class="ln ln-d"/>
+  <g class="apagado">
+    <text x="40" y="466" class="t t-s t-b">Si ④ falla:</text>
+    <text x="130" y="466" class="t t-s">Post-Auth-Type REJECT → sql guarda el intento en radpostauth → attr_filter quita los atributos del plan</text>
+    <line x1="428" y1="494" x2="127" y2="494" class="ln" style="stroke-width:2" marker-end="url(#a61-flm)"/>
+    <text x="418" y="488" text-anchor="end" class="t t-s">Access-Reject</text>
+  </g>
+</svg></div><figcaption><b>Un Access-Request atraviesa FreeRADIUS.</b> Tres participantes: <code>BNG-NORTE-1</code>, FreeRADIUS y la base SQL; el tiempo corre hacia abajo. ① El BNG manda el Access-Request de Elena al puerto 1812. ② FreeRADIUS mira la lista de clientes: el pedido viene de un BNG conocido y la firma cuadra con su secreto. ③ En <code>authorize</code>, el módulo <code>sql</code> consulta la base y trae la clave esperada y los atributos del grupo <code>PLAN-200</code>; el módulo <code>pap</code> anota <code>Auth-Type = PAP</code>. ④ En <code>authenticate</code>, <code>pap</code> compara la clave fija de IPoE con la esperada: coincide. ⑤ En <code>post-auth</code>, se ajusta la respuesta y se registra el resultado. ⑥ El Access-Accept vuelve al BNG con la política y el pool. A la derecha, la sección en la que ocurre cada paso, y abajo, en gris, el camino del rechazo por <code>Post-Auth-Type REJECT</code>.</figcaption></figure><div class="prose"><h3>Los módulos contestan con una palabra</h3><p>Cada módulo, al terminar, devuelve un <b>código de retorno</b> (<i>return code</i>), y la sección decide qué hacer según esa palabra. Los que más aparecen:</p><div class="tbl"><table><thead><tr><th>Código</th><th>Qué quiere decir</th></tr></thead><tbody><tr><td><code>ok</code></td><td>Hice mi trabajo</td></tr><tr><td><code>updated</code></td><td>Hice mi trabajo y agregué o cambié atributos</td></tr><tr><td><code>noop</code></td><td>No tenía nada que hacer con este pedido</td></tr><tr><td><code>notfound</code></td><td>Busqué y no encontré al usuario</td></tr><tr><td><code>reject</code></td><td>Este pedido debe rechazarse</td></tr><tr><td><code>fail</code></td><td>Algo falló: la base no responde, un error de configuración</td></tr></tbody></table></div><p>Por defecto, una sección sigue con el módulo siguiente mientras nadie diga <code>reject</code> o <code>fail</code>. Con <code>unlang</code> se puede cambiar: <code>if (notfound) { reject }</code> después de <code>sql</code> dice «si la base no conoce a este usuario, no sigas buscando».</p><h3>Las listas de atributos</h3><p>Mientras el pedido recorre las secciones, FreeRADIUS mantiene varias <b>listas de atributos</b>, y conviene distinguirlas porque los módulos escriben en una u otra:</p><ul><li><b><code>request</code></b>: lo que mandó el BNG.</li><li><b><code>control</code></b>: notas internas del servidor que nunca salen a la red, como <code>Auth-Type</code> o la clave esperada (<code>Cleartext-Password</code>).</li><li><b><code>reply</code></b>: lo que va a viajar en la respuesta.</li></ul><p>Cuando el módulo <code>sql</code> lee la tabla de chequeo, pone la clave esperada en <code>control</code>; cuando lee la tabla de respuesta, pone la política y el pool en <code>reply</code>. Si alguna vez un atributo «no sale» en el Access-Accept, lo primero es mirar en qué lista quedó.</p></div><div class="lab" id="06-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Recorre las secciones</h3></div><p class="hint">Elige un pedido: la sesión IPoE de Elena, un usuario PPPoE con la clave equivocada, una línea que no está en la base, la casa suspendida de Marcos o un pedido desde un equipo que no está en la lista de clientes. Avanza paso a paso y mira por qué sección y qué módulo pasa, qué palabra devuelve cada uno y qué agrega a las listas <code>control</code> y <code>reply</code>. Después activa la delegación a un servicio propio y repite.</p><style>
+[id="06-lab-1"] .a6a-tubo{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+@media (max-width:640px){[id="06-lab-1"] .a6a-tubo{grid-template-columns:repeat(2,minmax(0,1fr))}}
+[id="06-lab-1"] .a6a-sec{border:1.5px solid var(--line);border-radius:10px;padding:8px;background:var(--paper);min-width:0}
+[id="06-lab-1"] .a6a-sec.act{border-color:var(--accent);background:var(--accent-soft)}
+[id="06-lab-1"] .a6a-sec.salto{opacity:.45}
+[id="06-lab-1"] .a6a-sec h4{margin:0 0 6px;font:700 .78rem var(--f-mono);color:var(--ink)}
+[id="06-lab-1"] .a6a-mod{display:flex;justify-content:space-between;gap:4px;font:500 .74rem var(--f-mono);padding:3px 6px;border-radius:6px;margin-top:3px;background:var(--card);border:1px solid var(--line);color:var(--muted)}
+[id="06-lab-1"] .a6a-mod.hecho{color:var(--ink)}
+[id="06-lab-1"] .a6a-mod.act{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent);color:var(--ink)}
+[id="06-lab-1"] .a6a-mod b{font-weight:700}
+[id="06-lab-1"] .rc-ok,[id="06-lab-1"] .rc-updated{color:var(--good)}
+[id="06-lab-1"] .rc-noop{color:var(--muted)}
+[id="06-lab-1"] .rc-notfound,[id="06-lab-1"] .rc-reject,[id="06-lab-1"] .rc-descartado{color:var(--warm)}
+[id="06-lab-1"] .a6a-listas{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+@media (max-width:640px){[id="06-lab-1"] .a6a-listas{grid-template-columns:1fr}}
+[id="06-lab-1"] .a6a-lista{background:var(--paper);border-radius:8px;padding:8px;font:400 .76rem var(--f-mono);min-width:0;overflow-x:auto}
+[id="06-lab-1"] .a6a-lista b{display:block;font:700 .72rem var(--f-display);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}
+[id="06-lab-1"] .a6a-lista .nuevo{color:var(--accent);font-weight:700}
+</style>
+<div class="opciones">
+  <label>Pedido
+    <select id="a6a-esc">
+      <option value="elena">Elena · IPoE desde BNG-NORTE-1</option>
+      <option value="jgomez">jgomez@fibraejemplo · PPPoE con la clave equivocada</option>
+      <option value="desconocida">Línea 0/5/3:63 · no está en la base</option>
+      <option value="marcos">Marcos · casa 37 · suspendido</option>
+      <option value="intruso">Un equipo 192.0.2.99 que no es cliente</option>
+    </select>
+  </label>
+  <label>¿Quién busca al usuario en authorize?
+    <select id="a6a-modo">
+      <option value="sql">El módulo sql, contra la base</option>
+      <option value="rest">El módulo rest, que le pregunta a un servicio propio</option>
+    </select>
+  </label>
+</div>
+<div class="btns">
+  <button type="button" id="a6a-ant">◀ Paso anterior</button>
+  <button type="button" id="a6a-sig" class="primary">Paso siguiente ▶</button>
+  <button type="button" id="a6a-fin">Hasta el final</button>
+</div>
+<div class="a6a-tubo" id="a6a-tubo" aria-label="Secciones de FreeRADIUS"></div>
+<div class="readout texto" id="a6a-out" aria-live="polite"></div>
+<div class="a6a-listas" id="a6a-listas"></div>
+<p class="hint">Los módulos y su orden son los de <code>sites-available/default</code> de FreeRADIUS 3.2, abreviados (se omiten mschap, eap, ldap y otros que no hacen nada con estos pedidos).</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Lee el servidor virtual de fábrica</h3></div><p>El archivo <code>sites-available/default</code> de FreeRADIUS 3.2 es público. Vas a descargarlo y buscar sus secciones y en cuáles aparece el módulo <code>sql</code>. Solo lees un archivo de GitHub.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -s https://raw.githubusercontent.com/FreeRADIUS/freeradius-server/v3.2.x/raddb/sites-available/default | Select-String '^[a-z-]+ \{'</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl.exe -s https://raw.githubusercontent.com/FreeRADIUS/freeradius-server/v3.2.x/raddb/sites-available/default | Select-String '^\s+-?sql$|^[a-z-]+ \{|Post-Auth-Type REJECT'</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -s https://raw.githubusercontent.com/FreeRADIUS/freeradius-server/v3.2.x/raddb/sites-available/default | grep -nE '^[a-z-]+ \{'</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>curl -s https://raw.githubusercontent.com/FreeRADIUS/freeradius-server/v3.2.x/raddb/sites-available/default | grep -nE '^\s+-?sql$|^[a-z-]+ \{|Post-Auth-Type REJECT'</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la primera salida, anota las secciones en el orden en que aparecen.</span></li><li><span>En la segunda, mira dentro de qué sección cae cada <code>-sql</code>.</span></li><li><span>Abre el archivo en el navegador y lee el comentario que acompaña a <code>-sql</code> en <code>authorize</code>.</span></li></ol><p><b>Qué observar:</b> además de cuatro bloques <code>listen</code>, aparecen <code>authorize</code>, <code>authenticate</code>, <code>preacct</code>, <code>accounting</code>, <code>session</code>, <code>post-auth</code>, <code>pre-proxy</code> y <code>post-proxy</code>. El módulo <code>sql</code> está en <code>authorize</code> (buscar al usuario), en <code>accounting</code> (guardar la contabilidad), en <code>post-auth</code> (registrar el resultado) y dentro de <code>Post-Auth-Type REJECT</code> (registrar el rechazo). El guion delante, <code>-sql</code>, marca el módulo como opcional: si no está habilitado, el servidor arranca igual y lo salta.</p></div></section>
+<section><h2>Los clientes RADIUS: quién puede preguntar y con qué secreto</h2><div class="prose"><p>Antes de cualquier sección está la puerta. FreeRADIUS solo atiende pedidos de los <b>clientes</b> (<i>clients</i>) que conoce, y para RADIUS un cliente es el equipo que pregunta, no la casa: en Fibra Ejemplo, cada BNG. Un pedido que llega de una dirección que no está en la lista se descarta sin respuesta y queda una línea en el registro, del tipo «pedido de un cliente desconocido». No hay Access-Reject: el BNG desconocido no recibe nada.</p><p>Los clientes se declaran en <code>raddb/clients.conf</code>. Para los BNG de la central Norte quedaría así (las direcciones son de documentación y los secretos son los del proyecto del curso, solo de ejemplo):</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">client BNG-NORTE-1 {</span>
+<span class="ln">    ipaddr    = 192.0.2.11</span>
+<span class="ln">    secret    = secreto-norte-1      # de ejemplo: en producción, 32 caracteres al azar</span>
+<span class="ln">    shortname = BNG-NORTE-1</span>
+<span class="ln">    require_message_authenticator = yes</span>
+<span class="ln">}</span>
+<span class="ln"></span>
+<span class="ln">client BNG-NORTE-2 {</span>
+<span class="ln">    ipaddr    = 192.0.2.12</span>
+<span class="ln">    secret    = secreto-norte-2</span>
+<span class="ln">    shortname = BNG-NORTE-2</span>
+<span class="ln">    require_message_authenticator = yes</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Tres detalles de ese bloque importan para el operador:</p><ul><li><b>Un secreto por BNG.</b> El secreto firma cada paquete en los dos sentidos. Si todos los BNG compartieran uno, quien lo sacara de un equipo podría hacerse pasar por cualquiera. El propio archivo de FreeRADIUS recomienda no inventarlos a mano y trae un programa, <code>radsecret</code>, que genera uno al azar.</li><li><b>El cliente se reconoce por la dirección de origen.</b> FreeRADIUS elige el secreto según la dirección de la que vino el paquete, no según lo que el paquete dice ser. Por eso la red entre los BNG y el servidor tiene que impedir que alguien falsifique esa dirección (el capítulo <a href="14-seguridad.html">Seguridad</a> lo trata).</li><li><b><code>require_message_authenticator</code>.</b> Exige que cada Access-Request traiga la firma <code>Message-Authenticator</code>. Es la defensa principal contra <b>Blast-RADIUS</b>, el ataque de 2024 que permite falsificar respuestas. El protocolo del ataque es tema del curso <a href="https://aaramirez.github.io/radius-y-aaa/temario.html" target="_blank" rel="noopener">RADIUS y AAA</a>; aquí basta con saber que es una línea por cliente y que conviene que diga <code>yes</code>.</li></ul><p>Con cientos de BNG, mantener <code>clients.conf</code> a mano se vuelve otra fuente de errores. Por eso el módulo <code>sql</code> puede leer los clientes de una tabla de la base, <code>nas</code>, al arrancar (opción <code>read_clients</code>). Así, dar de alta un BNG nuevo es una fila más, que puede escribir el mismo repositorio de configuración del capítulo <a href="10-plantillas-y-fuente-de-verdad.html">Plantillas y fuente de verdad</a>.</p></div></section>
+<section><h2>El módulo SQL: tablas de chequeo, de respuesta y de grupos</h2><div class="prose"><p>El módulo <code>sql</code> (en el código, <code>rlm_sql</code>) conecta FreeRADIUS con una base relacional: MySQL, PostgreSQL, SQLite y otras. Trae un esquema de ejemplo para cada una, en <code>raddb/mods-config/sql/main/&lt;base&gt;/schema.sql</code>, y un archivo <code>queries.conf</code> con las consultas que hace. Para autorizar usa cinco tablas:</p><div class="tbl"><table><thead><tr><th>Tabla</th><th>Qué guarda</th><th>Una fila de ejemplo</th></tr></thead><tbody><tr><td><code>radcheck</code></td><td>Lo que se <b>comprueba</b> de cada usuario</td><td><code>OLT-NORTE-1 xpon 0/5/3:1</code> · <code>Cleartext-Password</code> · <code>:=</code> · <code>ipoe-acacias</code></td></tr><tr><td><code>radreply</code></td><td>Lo que se <b>responde</b> a cada usuario</td><td><code>jgomez@fibraejemplo</code> · <code>Framed-IP-Address</code> · <code>:=</code> · (su IP fija, si la tuviera)</td></tr><tr><td><code>radusergroup</code></td><td>A qué <b>grupos</b> pertenece cada usuario, con su prioridad</td><td><code>OLT-NORTE-1 xpon 0/5/3:1</code> · <code>PLAN-200</code> · <code>1</code></td></tr><tr><td><code>radgroupcheck</code></td><td>Lo que se comprueba para que un grupo se aplique</td><td><code>PLAN-200-Y</code> · <code>NAS-Identifier</code> · <code>==</code> · <code>BNG-SUR-1</code></td></tr><tr><td><code>radgroupreply</code></td><td>Lo que se responde a todos los del grupo</td><td><code>PLAN-200</code> · <code>X-Perfil-Servicio</code> · <code>:=</code> · <code>PLAN-200</code></td></tr></tbody></table></div><p>Es la misma idea del capítulo 5, con otros nombres: <code>radusergroup</code> es «el plan como grupo», <code>radgroupreply</code> es lo común escrito una vez y <code>radreply</code> son las excepciones de la ficha. Cada fila tiene un <b>operador</b> (<i>operator</i>) en la columna <code>op</code>, y el operador cambia el significado: en una tabla de chequeo, <code>==</code> compara con lo que vino en el pedido y <code>:=</code> pone un valor en la lista <code>control</code>; en una de respuesta, <code>:=</code> pone el atributo y reemplaza cualquier otro igual, <code>=</code> lo pone solo si todavía no está y <code>+=</code> agrega uno más. La documentación del módulo insiste en que la columna <code>op</code> nunca quede vacía: sin operador, el servidor no sabe qué hacer con la fila.</p><h3>El orden en que se leen</h3><p>La documentación de <code>rlm_sql</code> describe el recorrido así, y entenderlo evita horas de confusión:</p><ol class="steps"><li><span>Busca al usuario en <code>radcheck</code> y compara sus filas con el pedido.</span></li><li><span>Si las filas coinciden, agrega las de <code>radreply</code> a la respuesta.</span></li><li><span>Lee de <code>radusergroup</code> sus grupos, ordenados por prioridad.</span></li><li><span>Para cada grupo, compara sus filas de <code>radgroupcheck</code> con el pedido. Si coinciden, agrega las de <code>radgroupreply</code>.</span></li><li><span>Pasa al grupo siguiente solo si el anterior <b>no</b> coincidió, o si en sus respuestas había un atributo <code>Fall-Through = Yes</code> (seguir de largo).</span></li></ol><p>El punto 5 tiene una consecuencia muy útil para un operador con dos marcas de BNG. Puedes tener dos grupos por plan, <code>PLAN-200-X</code> y <code>PLAN-200-Y</code>, cada uno con un chequeo por <code>NAS-Identifier</code> y los atributos de su marca. Cuando pregunta <code>BNG-NORTE-1</code>, el primer grupo coincide y responde con <code>X-Perfil-Servicio</code>; cuando pregunta <code>BNG-SUR-1</code>, el primero no coincide, pasa al segundo y responde con las velocidades de la marca Y. Es la capa de traducción del capítulo <a href="04-diccionarios-y-vsa.html">Diccionarios y atributos de fabricante (VSA)</a>, escrita en filas en lugar de código, y funciona mientras las marcas sean pocas. Para que FreeRADIUS conozca <code>X-Perfil-Servicio</code>, su diccionario tiene que incluir el de la marca X con una línea <code>$INCLUDE</code>.</p></div><figure class="fig fig-esquema" id="06-diagrama-2"><div class="lienzo"><svg viewBox="0 0 960 440" style="min-width:780px" role="img" aria-label="Las cinco tablas del módulo sql de FreeRADIUS y el orden en que se leen para el pedido de Elena desde BNG-NORTE-1: radcheck aporta la clave esperada a la lista control; radreply está vacía; radusergroup dice que Elena está en PLAN-200-X con prioridad 1 y en PLAN-200-Y con prioridad 2; radgroupcheck del primer grupo compara NAS-Identifier con el patrón BNG-NORTE y coincide; radgroupreply aporta la política y el pool a la lista reply. El segundo grupo no se lee porque el primero coincidió sin Fall-Through. A la derecha, el Access-Accept resultante">
+  <defs>
+    <marker id="a62-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--muted)"/></marker>
+  </defs>
+  
+  <rect x="16" y="150" width="190" height="110" rx="10" class="d-oper"/>
+  <text x="28" y="172" class="t t-b">Access-Request</text>
+  <text x="28" y="194" class="t t-s t-mono">User-Name =</text>
+  <text x="28" y="210" class="t t-s t-mono">…xpon 0/5/3:1</text>
+  <text x="28" y="230" class="t t-s t-mono">NAS-Identifier =</text>
+  <text x="28" y="246" class="t t-s t-mono">BNG-NORTE-1</text>
+  <line x1="208" y1="205" x2="236" y2="205" class="ln" marker-end="url(#a62-fl)"/>
+
+  
+  <rect x="240" y="16" width="420" height="58" rx="8" class="caja"/>
+  <text x="252" y="38" class="t t-b t-mono">① radcheck</text>
+  <text x="252" y="60" class="t t-s t-mono">…0/5/3:1  Cleartext-Password  :=  ipoe-acacias</text>
+  <text x="652" y="38" text-anchor="end" class="t t-s k-tra t-b">→ control</text>
+
+  <rect x="240" y="84" width="420" height="44" rx="8" class="caja"/>
+  <text x="252" y="104" class="t t-b t-mono">② radreply</text>
+  <text x="252" y="120" class="t t-s t-m">sin filas para Elena: ninguna excepción</text>
+
+  <rect x="240" y="138" width="420" height="72" rx="8" class="caja"/>
+  <text x="252" y="158" class="t t-b t-mono">③ radusergroup</text>
+  <text x="252" y="178" class="t t-s t-mono">…0/5/3:1  PLAN-200-X  prioridad 1</text>
+  <text x="252" y="198" class="t t-s t-mono t-m">…0/5/3:1  PLAN-200-Y  prioridad 2</text>
+
+  <rect x="240" y="220" width="420" height="58" rx="8" class="c-enl"/>
+  <text x="252" y="240" class="t t-b t-mono">④ radgroupcheck · PLAN-200-X</text>
+  <text x="252" y="262" class="t t-s t-mono">NAS-Identifier  =~  ^BNG-NORTE-   coincide</text>
+
+  <rect x="240" y="288" width="420" height="72" rx="8" class="caja"/>
+  <text x="252" y="308" class="t t-b t-mono">⑤ radgroupreply · PLAN-200-X</text>
+  <text x="252" y="328" class="t t-s t-mono">X-Perfil-Servicio  :=  PLAN-200</text>
+  <text x="252" y="346" class="t t-s t-mono">Framed-Pool  :=  ACACIAS-CGN</text>
+  <text x="652" y="308" text-anchor="end" class="t t-s k-apl t-b">→ reply</text>
+
+  <g class="apagado">
+    <rect x="240" y="370" width="420" height="54" rx="8" class="caja" style="stroke-dasharray:4 4"/>
+    <text x="252" y="390" class="t t-s t-mono">PLAN-200-Y: no se lee</text>
+    <text x="252" y="410" class="t t-s">el primer grupo coincidió y no pidió Fall-Through</text>
+  </g>
+
+  
+  <line x1="662" y1="324" x2="700" y2="250" class="ln" marker-end="url(#a62-fl)"/>
+  <line x1="662" y1="46" x2="700" y2="190" class="ln ln-d" marker-end="url(#a62-fl)"/>
+  <rect x="704" y="150" width="240" height="150" rx="10" class="c-apl"/>
+  <text x="716" y="172" class="t t-b">Resultado</text>
+  <text x="716" y="196" class="t t-s t-b">control (no sale)</text>
+  <text x="716" y="214" class="t t-s t-mono">Cleartext-Password</text>
+  <text x="716" y="240" class="t t-s t-b">reply → Access-Accept</text>
+  <text x="716" y="258" class="t t-s t-mono">X-Perfil-Servicio = PLAN-200</text>
+  <text x="716" y="276" class="t t-s t-mono">Framed-Pool = ACACIAS-CGN</text>
+</svg></div><figcaption><b>Las cinco tablas y el orden en que se leen.</b> A la izquierda, el pedido de Elena con su <code>User-Name</code> y su <code>NAS-Identifier</code>. En el centro, las cinco tablas en el orden de lectura, numeradas: ① <code>radcheck</code>, de la que sale la clave esperada hacia la lista <code>control</code>; ② <code>radreply</code>, vacía para Elena; ③ <code>radusergroup</code>, que dice que Elena está en <code>PLAN-200-X</code> (prioridad 1) y en <code>PLAN-200-Y</code> (prioridad 2); ④ <code>radgroupcheck</code> del primer grupo, que compara el <code>NAS-Identifier</code> y coincide; ⑤ <code>radgroupreply</code>, de la que salen la política y el pool hacia la lista <code>reply</code>. El segundo grupo aparece apagado: como el primero coincidió y no tenía <code>Fall-Through</code>, no se lee. A la derecha, el Access-Accept resultante.</figcaption></figure><div class="prose"><p>Edita las tablas y mira qué responde el servidor.</p></div><div class="lab" id="06-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Edita la base</h3></div><p class="hint">Las cinco tablas de FreeRADIUS con las filas de Elena. Cambia su grupo, activa una excepción en <code>radreply</code>, cambia el operador, activa <code>Fall-Through</code> en los grupos del plan o cambia el BNG que pregunta, y mira cómo cambia el Access-Accept, paso a paso, con la tabla de la que sale cada atributo.</p><style>
+[id="06-lab-2"] .a6b-tablas{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+@media (max-width:700px){[id="06-lab-2"] .a6b-tablas{grid-template-columns:1fr}}
+[id="06-lab-2"] .a6b-t{background:var(--paper);border-radius:8px;padding:8px;min-width:0;overflow-x:auto}
+[id="06-lab-2"] .a6b-t h4{margin:0 0 4px;font:700 .8rem var(--f-mono)}
+[id="06-lab-2"] .a6b-t table{font-size:.74rem;min-width:300px}
+[id="06-lab-2"] .a6b-t td{padding:3px 5px;font-family:var(--f-mono);border-bottom:1px solid var(--line)}
+[id="06-lab-2"] .a6b-t tr.usada td{background:var(--good-soft)}
+[id="06-lab-2"] .a6b-t tr.nocoincide td{background:var(--warm-soft)}
+[id="06-lab-2"] .a6b-t tr.saltada td{opacity:.45}
+[id="06-lab-2"] .a6b-t tr.inactiva td{opacity:.45;text-decoration:line-through}
+[id="06-lab-2"] .a6b-t select,[id="06-lab-2"] .a6b-t input[type=text]{font:500 .74rem var(--f-mono);padding:2px 4px;width:auto;min-width:0;max-width:9.5rem}
+[id="06-lab-2"] .a6b-ctl{display:flex;flex-wrap:wrap;gap:8px 16px;font:500 .84rem var(--f-display)}
+[id="06-lab-2"] .a6b-ctl label{display:flex;align-items:center;gap:6px}
+[id="06-lab-2"] .a6b-traza{margin:0;padding-left:1.4rem;font:400 .8rem var(--f-mono)}
+[id="06-lab-2"] .a6b-traza li.no{color:var(--warm)}
+[id="06-lab-2"] .a6b-src{color:var(--muted);font-size:.74rem}
+</style>
+<div class="opciones">
+  <label>Quién pregunta (NAS-Identifier)
+    <select id="a6b-nas"><option>BNG-NORTE-1</option><option>BNG-SUR-1</option></select>
+  </label>
+  <label>Clave que manda el BNG
+    <select id="a6b-clave"><option value="ipoe-acacias">ipoe-acacias (la fija de IPoE)</option><option value="otra">otra</option></select>
+  </label>
+  <label>Grupo del plan de Elena (radusergroup)
+    <select id="a6b-plan"><option>PLAN-200</option><option>PLAN-500</option><option>SUSPENDIDO</option></select>
+  </label>
+</div>
+<div class="a6b-ctl">
+  <label><input type="checkbox" id="a6b-ft" checked> <code>Fall-Through = Yes</code> en los grupos del plan</label>
+  <label><input type="checkbox" id="a6b-exc"> Excepción de Elena en radreply</label>
+  <label><input type="checkbox" id="a6b-ftno"> <code>Fall-Through = No</code> en radreply</label>
+</div>
+<div class="a6b-tablas" id="a6b-tablas"></div>
+<div class="readout texto" id="a6b-out" aria-live="polite"></div>
+<p class="hint">El recorrido es el que describe la documentación de rlm_sql: radcheck, radreply, grupos por prioridad, chequeo del grupo y Fall-Through. Simplificado: solo los operadores <code>:=</code>, <code>=</code>, <code>==</code> y <code>=~</code>.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Haz las consultas del módulo SQL a mano</h3></div><p>Vas a cargar el esquema oficial de FreeRADIUS para SQLite en una base en memoria, poner las filas de Elena, de Marcos y de un usuario PPPoE, y correr las mismas consultas que trae <code>queries.conf</code>, en el mismo orden que el módulo <code>sql</code>. Necesitas Python 3; no instalas nada ni te conectas a otro sitio que GitHub. Copia este programa en un archivo <code>radsql.py</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import sqlite3, sys</span>
+<span class="ln"></span>
+<span class="ln">db = sqlite3.connect(":memory:")</span>
+<span class="ln">db.executescript(open("schema.sql", encoding="utf-8").read())</span>
+<span class="ln"></span>
+<span class="ln">ELENA, MARCOS, JGOMEZ = "OLT-NORTE-1 xpon 0/5/3:1", "OLT-NORTE-1 xpon 0/5/0:27", "jgomez@fibraejemplo"</span>
+<span class="ln">filas = {</span>
+<span class="ln">    "radcheck": [(ELENA, "Cleartext-Password", ":=", "ipoe-acacias"),</span>
+<span class="ln">                 (MARCOS, "Cleartext-Password", ":=", "ipoe-acacias"),</span>
+<span class="ln">                 (JGOMEZ, "Cleartext-Password", ":=", "gomez-2024")],</span>
+<span class="ln">    "radreply": [(JGOMEZ, "Acct-Interim-Interval", ":=", "300")],</span>
+<span class="ln">    "radusergroup": [(ELENA, "PLAN-200-X", 1), (ELENA, "PLAN-200-Y", 2),</span>
+<span class="ln">                     (MARCOS, "SUSPENDIDO-X", 1), (JGOMEZ, "PLAN-200-X", 1)],</span>
+<span class="ln">    "radgroupcheck": [("PLAN-200-X", "NAS-Identifier", "=~", "^BNG-NORTE-"),</span>
+<span class="ln">                      ("PLAN-200-Y", "NAS-Identifier", "==", "BNG-SUR-1"),</span>
+<span class="ln">                      ("SUSPENDIDO-X", "NAS-Identifier", "=~", "^BNG-NORTE-")],</span>
+<span class="ln">    "radgroupreply": [("PLAN-200-X", "X-Perfil-Servicio", ":=", "PLAN-200"),</span>
+<span class="ln">                      ("PLAN-200-X", "Framed-Pool", ":=", "ACACIAS-CGN"),</span>
+<span class="ln">                      ("PLAN-200-X", "Acct-Interim-Interval", "=", "900"),</span>
+<span class="ln">                      ("PLAN-200-Y", "Y-Tasa-Bajada-Kbps", ":=", "200000"),</span>
+<span class="ln">                      ("PLAN-200-Y", "Y-Tasa-Subida-Kbps", ":=", "100000"),</span>
+<span class="ln">                      ("SUSPENDIDO-X", "X-Perfil-Servicio", ":=", "SUSPENDIDO"),</span>
+<span class="ln">                      ("SUSPENDIDO-X", "X-Redireccion-Portal", ":=", "http://pagos.fibraejemplo.example/portal")],</span>
+<span class="ln">}</span>
+<span class="ln">for tabla, datos in filas.items():</span>
+<span class="ln">    if tabla == "radusergroup":</span>
+<span class="ln">        db.executemany("INSERT INTO radusergroup (username, groupname, priority) VALUES (?,?,?)", datos)</span>
+<span class="ln">    else:</span>
+<span class="ln">        col = "groupname" if tabla.startswith("radgroup") else "username"</span>
+<span class="ln">        db.executemany(f"INSERT INTO {tabla} ({col}, attribute, op, value) VALUES (?,?,?,?)", datos)</span>
+<span class="ln"></span>
+<span class="ln">def coincide(filas_chequeo, pedido, control):</span>
+<span class="ln">    import re</span>
+<span class="ln">    for _, _, atributo, valor, op in filas_chequeo:</span>
+<span class="ln">        if op == ":=":</span>
+<span class="ln">            control[atributo] = valor           # no compara: anota en control</span>
+<span class="ln">        elif op == "==" and pedido.get(atributo) != valor:</span>
+<span class="ln">            return False</span>
+<span class="ln">        elif op == "=~" and not re.search(valor, pedido.get(atributo, "")):</span>
+<span class="ln">            return False</span>
+<span class="ln">    return True</span>
+<span class="ln"></span>
+<span class="ln">def agregar(reply, filas_respuesta):</span>
+<span class="ln">    for _, _, atributo, valor, op in filas_respuesta:</span>
+<span class="ln">        if op == ":=" or (op == "=" and atributo not in reply):</span>
+<span class="ln">            reply[atributo] = valor</span>
+<span class="ln"></span>
+<span class="ln">def autorizar(usuario, clave, nas):</span>
+<span class="ln">    pedido, control, reply = {"User-Name": usuario, "NAS-Identifier": nas}, {}, {}</span>
+<span class="ln">    q = "SELECT id, username, attribute, value, op FROM radcheck WHERE username = ? ORDER BY id"</span>
+<span class="ln">    chequeo = db.execute(q, (usuario,)).fetchall()</span>
+<span class="ln">    print(f"\n{usuario} desde {nas}")</span>
+<span class="ln">    print(f"  1. radcheck: {len(chequeo)} fila(s)")</span>
+<span class="ln">    if chequeo and coincide(chequeo, pedido, control):</span>
+<span class="ln">        q = "SELECT id, username, attribute, value, op FROM radreply WHERE username = ? ORDER BY id"</span>
+<span class="ln">        agregar(reply, db.execute(q, (usuario,)).fetchall())</span>
+<span class="ln">        print(f"  2. radreply: {reply or 'nada'}")</span>
+<span class="ln">    grupos = [g for (g,) in db.execute(</span>
+<span class="ln">        "SELECT groupname FROM radusergroup WHERE username = ? ORDER BY priority", (usuario,))]</span>
+<span class="ln">    print(f"  3. radusergroup: {grupos}")</span>
+<span class="ln">    for g in grupos:</span>
+<span class="ln">        q = "SELECT id, groupname, attribute, value, op FROM radgroupcheck WHERE groupname = ? ORDER BY id"</span>
+<span class="ln">        if coincide(db.execute(q, (g,)).fetchall(), pedido, control):</span>
+<span class="ln">            q = "SELECT id, groupname, attribute, value, op FROM radgroupreply WHERE groupname = ? ORDER BY id"</span>
+<span class="ln">            agregar(reply, db.execute(q, (g,)).fetchall())</span>
+<span class="ln">            print(f"  4. {g}: coincide y aporta su respuesta")</span>
+<span class="ln">            if reply.get("Fall-Through", "No") != "Yes":</span>
+<span class="ln">                break</span>
+<span class="ln">        else:</span>
+<span class="ln">            print(f"  4. {g}: no coincide, sigue con el próximo grupo")</span>
+<span class="ln">    if not control.get("Cleartext-Password"):</span>
+<span class="ln">        print("  -&gt; Access-Reject: no hay clave esperada (usuario desconocido)")</span>
+<span class="ln">    elif control["Cleartext-Password"] != clave:</span>
+<span class="ln">        print("  -&gt; Access-Reject: la clave no coincide (lo diría el módulo pap)")</span>
+<span class="ln">    else:</span>
+<span class="ln">        reply.pop("Fall-Through", None)         # es una orden para el módulo: no viaja</span>
+<span class="ln">        print("  -&gt; Access-Accept:", reply)</span>
+<span class="ln"></span>
+<span class="ln">autorizar(ELENA, "ipoe-acacias", "BNG-NORTE-1")</span>
+<span class="ln">autorizar(ELENA, "ipoe-acacias", "BNG-SUR-1")</span>
+<span class="ln">autorizar(MARCOS, "ipoe-acacias", "BNG-NORTE-1")</span>
+<span class="ln">autorizar(JGOMEZ, "otra-clave", "BNG-NORTE-1")</span>
+<span class="ln">autorizar("OLT-NORTE-1 xpon 0/5/3:63", "ipoe-acacias", "BNG-NORTE-1")</span></code></pre><button type="button" class="ver-todo" aria-expanded="false">Ver las 83 líneas</button><button type="button" class="copiar copiar-todo">Copiar</button></div><p>En la misma carpeta, descarga el esquema y corre el programa:</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>curl.exe -s -o schema.sql https://raw.githubusercontent.com/FreeRADIUS/freeradius-server/v3.2.x/raddb/mods-config/sql/main/sqlite/schema.sql</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python radsql.py</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>curl -s -o schema.sql https://raw.githubusercontent.com/FreeRADIUS/freeradius-server/v3.2.x/raddb/mods-config/sql/main/sqlite/schema.sql</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python3 radsql.py</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Mira las cinco salidas y, para cada una, en qué paso se decidió.</span></li><li><span>Agrega <code>("PLAN-200-X", "Fall-Through", "=", "Yes")</code> a <code>radgroupreply</code> y vuelve a correrlo: mira qué pasa con Elena desde <code>BNG-NORTE-1</code>.</span></li><li><span>Abre <code>schema.sql</code> y busca las tablas que el programa no usa.</span></li></ol><p><b>Qué observar:</b> desde <code>BNG-NORTE-1</code>, Elena recibe la política y el pool del grupo <code>PLAN-200-X</code>, y el segundo grupo ni se mira. Desde <code>BNG-SUR-1</code>, el primer grupo no coincide y responde el segundo, con las velocidades de la marca Y: la misma ficha, dos idiomas. Marcos recibe <code>SUSPENDIDO</code> y el portal. El usuario PPPoE con la clave equivocada llega hasta el final de <code>authorize</code> con sus atributos armados, y aun así se rechaza: quien decide es la comprobación de la clave, no las tablas. La línea desconocida no tiene clave esperada. Con <code>Fall-Through = Yes</code>, el servidor también lee <code>PLAN-200-Y</code>, pero su chequeo no coincide y no cambia nada. En <code>schema.sql</code> aparecen además <code>radacct</code> (contabilidad), <code>radpostauth</code> (registro de autenticaciones) y <code>nas</code> (los clientes). El programa simplifica el módulo: el real maneja más operadores y más casos.</p></div></section>
+<section><h2>La lógica en la configuración o en tu código</h2><div class="prose"><p>Con las tablas se resuelve mucho, pero no todo. Tarde o temprano aparece una regla que no cabe en una fila: «si la cuenta está en mora pero tiene una promesa de pago vigente, no la suspendas», «si es un cliente nuevo y es su primera conexión, avísale al servicio de bienvenida». Hay tres lugares donde escribirla.</p><h3>En <code>unlang</code>, dentro de la configuración</h3><p><code>unlang</code> es el lenguaje de FreeRADIUS: tiene condiciones, bloques <code>update</code> para escribir atributos y llamadas a módulos. Sirve para reglas cortas y estables. Por ejemplo, usar la línea como usuario cuando el BNG no la puso en el <code>User-Name</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">authorize {</span>
+<span class="ln">    preprocess</span>
+<span class="ln">    if (&amp;ADSL-Agent-Circuit-Id) {</span>
+<span class="ln">        update request {</span>
+<span class="ln">            &amp;User-Name := "%{string:ADSL-Agent-Circuit-Id}"</span>
+<span class="ln">        }</span>
+<span class="ln">    }</span>
+<span class="ln">    sql</span>
+<span class="ln">    if (notfound) {</span>
+<span class="ln">        reject</span>
+<span class="ln">    }</span>
+<span class="ln">    pap</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El atributo de la línea viene como bytes (tipo <code>octets</code> en el diccionario), y <code>%{string:…}</code> lo convierte en texto. Funciona, es rápido y no depende de ningún otro sistema. El problema aparece cuando las reglas crecen: <code>unlang</code> no tiene pruebas automáticas cómodas, lo leen pocas personas en el equipo y cada cambio es un cambio de configuración del servidor.</p><h3>En un servicio propio, con el módulo REST</h3><p>El módulo <code>rest</code> (<code>rlm_rest</code>) le hace un pedido <b>HTTP</b> (<i>Hypertext Transfer Protocol</i>, protocolo de transferencia de hipertexto) a un servicio que tú escribes, en el lenguaje que quieras, y convierte la respuesta en atributos. Se configura en <code>raddb/mods-available/rest</code>, con una dirección por sección:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">rest {</span>
+<span class="ln">    connect_uri = "http://127.0.0.1:8080"</span>
+<span class="ln">    authorize {</span>
+<span class="ln">        uri    = "${..connect_uri}/radius/autorizar?usuario=%{User-Name}&amp;nas=%{NAS-Identifier}"</span>
+<span class="ln">        method = 'get'</span>
+<span class="ln">    }</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>El código de estado HTTP que devuelve tu servicio se traduce en el código de retorno del módulo. Según la tabla del propio archivo de configuración, en <code>authorize</code> un <b>404</b> se vuelve <code>notfound</code>, un <b>401</b> se vuelve <code>reject</code>, un <b>204</b> se vuelve <code>ok</code> sin atributos, un <b>200</b> con cuerpo se vuelve <code>ok</code> o <code>updated</code> con los atributos que traiga, y un <b>5xx</b> se vuelve <code>fail</code>. El cuerpo es un <b>JSON</b> (<i>JavaScript Object Notation</i>, notación de objetos de JavaScript) con los atributos:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">{</span>
+<span class="ln">  "reply:X-Perfil-Servicio": "PLAN-200",</span>
+<span class="ln">  "reply:Framed-Pool": "ACACIAS-CGN",</span>
+<span class="ln">  "control:Cleartext-Password": "ipoe-acacias"</span>
+<span class="ln">}</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>Así, FreeRADIUS sigue haciendo lo que hace bien (el protocolo, las firmas, los clientes, los reintentos) y la decisión de negocio vive en un servicio con pruebas, despliegue y registros como cualquier otro programa del equipo. El costo es una llamada de red por cada pedido: si tu servicio tarda o se cae, el BNG lo siente. Por eso conviene que el servicio responda desde su propia copia de la base, nunca consultando al BSS en el momento.</p><h3>En Python, dentro del proceso, con el módulo de Python</h3><p>El módulo de Python (<code>rlm_python3</code>, configurado en <code>raddb/mods-available/python3</code>) carga un archivo <code>.py</code> y llama a una función por sección: <code>authorize</code>, <code>authenticate</code>, <code>post_auth</code>, <code>accounting</code>. La función recibe los atributos del pedido y devuelve un código de retorno y, si quiere, atributos para <code>reply</code> y <code>control</code>:</p><div class="code-copia code-lineas"><pre tabindex="0"><code><span class="ln">import radiusd</span>
+<span class="ln"></span>
+<span class="ln">def authorize(p):</span>
+<span class="ln">    atributos = dict(p)</span>
+<span class="ln">    if atributos.get("NAS-Identifier", "").startswith("BNG-NORTE-"):</span>
+<span class="ln">        return (radiusd.RLM_MODULE_UPDATED,</span>
+<span class="ln">                (("X-Perfil-Servicio", "PLAN-200"),),</span>
+<span class="ln">                (("Cleartext-Password", "ipoe-acacias"),))</span>
+<span class="ln">    return radiusd.RLM_MODULE_NOTFOUND</span></code></pre><button type="button" class="copiar copiar-todo">Copiar</button></div><p>No hay llamada de red, pero el código corre dentro del servidor: un error o una espera larga lo afecta directamente, y cada cambio exige reiniciar FreeRADIUS. Es una buena opción para una traducción o una validación rápida; para la lógica de negocio que cambia seguido, el servicio aparte suele ser más sano.</p></div><figure class="fig fig-arquitectura" id="06-diagrama-3"><div class="lienzo"><svg viewBox="0 0 960 470" style="min-width:780px" role="img" aria-label="Tres lugares para escribir una regla de negocio con FreeRADIUS. En unlang, dentro de la configuración del servidor. En un servicio propio llamado por el módulo rest, que lee su propia copia de la base y contesta un JSON. En Python, con el módulo rlm_python3, dentro del mismo proceso. Debajo de cada uno, tres medidas: rapidez, facilidad para probar y daño de un error">
+  <defs>
+    <marker id="a63-fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--muted)"/></marker>
+    <marker id="a63-fla" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+  </defs>
+  <rect x="10" y="10" width="940" height="44" rx="8" class="d-oper"/>
+  <text x="480" y="38" text-anchor="middle" class="t t-b">BNG-NORTE-1 → Access-Request (UDP 1812)</text>
+
+  
+  <text x="30" y="84" class="t t-b">1 · unlang</text>
+  <line x1="262" y1="56" x2="262" y2="94" class="ln" marker-end="url(#a63-fl)"/>
+  <rect x="30" y="98" width="260" height="120" rx="10" class="c-apl"/>
+  <text x="44" y="120" class="t t-b">FreeRADIUS</text>
+  <rect x="44" y="132" width="232" height="72" rx="6" class="caja"/>
+  <text x="56" y="152" class="t t-s t-mono">if (notfound) { reject }</text>
+  <text x="56" y="172" class="t t-s t-mono">update request { … }</text>
+  <text x="56" y="192" class="t t-s t-m">la regla, en la configuración</text>
+  <line x1="160" y1="218" x2="160" y2="252" class="ln" marker-end="url(#a63-fl)"/>
+  <rect x="80" y="256" width="160" height="40" rx="8" class="caja"/><text x="160" y="281" text-anchor="middle" class="t t-s">base SQL</text>
+
+  
+  <text x="350" y="84" class="t t-b">2 · servicio propio (rest)</text>
+  <line x1="582" y1="56" x2="582" y2="94" class="ln" marker-end="url(#a63-fl)"/>
+  <rect x="350" y="98" width="260" height="120" rx="10" class="c-apl"/>
+  <text x="364" y="120" class="t t-b">FreeRADIUS</text>
+  <rect x="364" y="132" width="232" height="40" rx="6" class="caja"/>
+  <text x="376" y="157" class="t t-s t-mono">rest → GET /radius/autorizar</text>
+  <line x1="480" y1="172" x2="480" y2="240" class="ln s-apl" style="stroke-width:2" marker-end="url(#a63-fla)"/>
+  <text x="490" y="236" class="t t-s k-apl">HTTP, y un JSON de vuelta</text>
+  <rect x="370" y="244" width="220" height="56" rx="10" class="d-sis"/>
+  <text x="480" y="266" text-anchor="middle" class="t t-b">Tu servicio</text>
+  <text x="480" y="284" text-anchor="middle" class="t t-s">con pruebas y despliegue</text>
+  <line x1="480" y1="300" x2="480" y2="318" class="ln" marker-end="url(#a63-fl)"/>
+  <rect x="400" y="322" width="160" height="34" rx="8" class="caja"/><text x="480" y="344" text-anchor="middle" class="t t-s">su copia de la base</text>
+
+  
+  <text x="670" y="84" class="t t-b">3 · Python (rlm_python3)</text>
+  <line x1="902" y1="56" x2="902" y2="94" class="ln" marker-end="url(#a63-fl)"/>
+  <rect x="670" y="98" width="260" height="120" rx="10" class="c-apl"/>
+  <text x="684" y="120" class="t t-b">FreeRADIUS</text>
+  <rect x="684" y="132" width="232" height="72" rx="6" class="c-tra"/>
+  <text x="696" y="152" class="t t-s t-mono">def authorize(p):</text>
+  <text x="696" y="172" class="t t-s t-mono">    return (UPDATED, …)</text>
+  <text x="696" y="192" class="t t-s">el código, dentro del proceso</text>
+  <line x1="800" y1="218" x2="800" y2="252" class="ln" marker-end="url(#a63-fl)"/>
+  <rect x="720" y="256" width="160" height="40" rx="8" class="caja"/><text x="800" y="281" text-anchor="middle" class="t t-s">base SQL</text>
+
+  
+  <line x1="20" y1="372" x2="940" y2="372" class="ln ln-d"/>
+  <g class="t t-s">
+    <text x="30" y="396">Rapidez: <tspan class="t-b k-enl">la más alta</tspan></text>
+    <text x="30" y="416">Probarla: <tspan class="t-b k-sis">difícil</tspan></text>
+    <text x="30" y="436">Un error: <tspan class="t-b">afecta al servidor; se ve al recargar</tspan></text>
+    <text x="350" y="396">Rapidez: <tspan class="t-b k-sis">una llamada de red más</tspan></text>
+    <text x="350" y="416">Probarla: <tspan class="t-b k-enl">como cualquier programa</tspan></text>
+    <text x="350" y="436">Un error: <tspan class="t-b">el servicio falla y llega fail</tspan></text>
+    <text x="670" y="396">Rapidez: <tspan class="t-b k-enl">alta</tspan></text>
+    <text x="670" y="416">Probarla: <tspan class="t-b">posible, fuera del servidor</tspan></text>
+    <text x="670" y="436">Un error: <tspan class="t-b">corre dentro del servidor</tspan></text>
+  </g>
+  <text x="480" y="462" text-anchor="middle" class="t t-s t-m">Las tres pueden convivir: unlang para lo corto y estable, el servicio propio para la lógica de negocio que cambia.</text>
+</svg></div><figcaption><b>Tres lugares para la regla.</b> Tres columnas con el mismo recorrido de arriba hacia abajo: el BNG, FreeRADIUS y la base. En la primera, la regla vive en <code>unlang</code>, dentro de la configuración del servidor. En la segunda, el módulo <code>rest</code> sale de FreeRADIUS hacia un servicio propio, que lee su propia copia de la base y contesta un JSON. En la tercera, el módulo de Python carga el código dentro del mismo proceso. Debajo de cada columna, tres medidas: rapidez, facilidad para probar y cuánto daño hace un error. <code>unlang</code> es el más rápido y el más difícil de probar; el servicio propio, el más fácil de probar y el que agrega una llamada de red; Python, en el medio.</figcaption></figure><div class="prose"><p>En el proyecto del curso, el servidor de <code>radius_servidor/</code> hace las tres cosas en un solo programa, sin FreeRADIUS, para que se vea todo. Sus etapas se llaman como las secciones de este capítulo, y eso permite mirarlo funcionar con los mismos ojos.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Mira las secciones en el servidor del curso</h3></div><p>Vas a levantar el servidor RADIUS del proyecto <code>politicas-bng-ejemplo</code> con el detalle activado y mandarle tres pedidos. Necesitas el proyecto instalado como dice su <code>README.md</code>, la base creada con <code>python -m radius_servidor init</code> y dos terminales en su carpeta, con el entorno activado. Todo corre en <code>127.0.0.1</code>. En la primera:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m radius_servidor --auth 1812 --acct 1813 --detalle</code><button type="button" class="copiar">Copiar</button></div></div></div><p>En la segunda:</p><div class="cmds"><div class="cmd-panel" data-so="win mac linux"><div class="cmd-l"><code>python -m herramientas.radclient auth --linea "OLT-NORTE-1 xpon 0/5/3:1" --secreto secreto-norte-1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient auth --usuario jgomez@fibraejemplo --clave otra-clave</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient auth --linea "OLT-NORTE-1 xpon 0/5/3:1" --nas BNG-NORTE-2 --secreto secreto-norte-1</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>En la terminal del servidor, busca las líneas que empiezan con <code>[authorize]</code>, <code>[authenticate]</code> y <code>[post-auth]</code> del primer pedido.</span></li><li><span>Compáralas con las del segundo: ¿en qué etapa se decidió el rechazo?</span></li><li><span>Mira qué pasa con el tercero, que dice venir de <code>BNG-NORTE-2</code> pero viene firmado con el secreto de <code>BNG-NORTE-1</code>.</span></li></ol><p><b>Qué observar:</b> el pedido de Elena pasa por las tres etapas y termina en un Access-Accept con <code>X-Perfil-Servicio = "PLAN-200"</code>. El de <code>jgomez@fibraejemplo</code> encuentra al usuario en <code>authorize</code>, falla en <code>authenticate</code> por la clave y vuelve como Access-Reject con un <code>Reply-Message</code> que dice el motivo. El tercero ni siquiera entra a las etapas: la firma no cuadra con el secreto de <code>BNG-NORTE-2</code> y el servidor lo descarta en la puerta, sin responder, como FreeRADIUS con un cliente desconocido o un secreto equivocado. El <code>radclient</code> se queda esperando, repite los mismos bytes y al final se rinde.</p></div></section>
+<section><h2>Respuestas por defecto, rechazos con motivo y registros</h2><div class="prose"><p>Tres decisiones de configuración separan un servidor que se opera bien de uno que confunde a todos.</p><p><b>Qué pasa cuando no hay nada que decir.</b> En FreeRADIUS, un usuario que ningún módulo encuentra termina rechazado: sin clave esperada, <code>pap</code> no puede comprobar nada. Esa es la conducta segura. La peligrosa es la entrada <code>DEFAULT</code>, que el archivo <code>users</code> (el módulo <code>files</code>) y la tabla de grupos permiten: una respuesta para «cualquiera que no coincidió con nada». Un <code>DEFAULT</code> con un plan generoso convierte cada error de la base en Internet gratis; uno con el portal de activación, en cambio, puede ser justo lo que quieres para las casas recién instaladas. Lo importante es que sea una decisión escrita, no un resto de la configuración de fábrica.</p><p><b>Por qué se rechazó.</b> El BNG no necesita saber por qué se rechazó un pedido, pero soporte sí. El atributo <code>Reply-Message</code> puede llevar un texto en el Access-Reject, y FreeRADIUS deja además el motivo interno en el registro (<code>Module-Failure-Message</code>, por ejemplo «la clave no coincide»). En la configuración de fábrica, <code>Post-Auth-Type REJECT</code> guarda cada rechazo en la tabla <code>radpostauth</code> con el usuario, la respuesta y la hora. Con eso, «el cliente dice que no conecta» se responde con una consulta: ¿hay rechazos de esa línea? ¿desde cuándo? ¿con qué motivo?</p><p><b>Qué queda escrito.</b> Para buscar un problema, el modo de depuración, <code>radiusd -X</code> (en Debian y Ubuntu el programa se llama <code>freeradius</code>), muestra cada pedido pasando por cada sección y cada módulo con su código de retorno: es la herramienta que todo el que opera FreeRADIUS aprende primero. Pero no se deja encendido en producción, porque escribe demasiado y muestra claves. Para el día a día hacen falta registros más cortos: una línea por pedido con el BNG, la línea, el resultado, el motivo y el tiempo, que el módulo <code>linelog</code> puede escribir en el formato que quieras. El capítulo <a href="16-operar-y-elegir.html">Operar y elegir</a> usa esos registros para seguir a un cliente de punta a punta.</p></div><div class="caso"><b>Un caso real</b><p>Un operador FTTH de la región heredó un servidor FreeRADIUS que había configurado un proveedor años antes. Al revisarlo, encontraron una entrada <code>DEFAULT</code> en el archivo <code>users</code> que respondía a cualquier usuario desconocido con un perfil de velocidad básica, puesta en su momento para «no dejar a nadie sin servicio» durante una migración. Cientos de líneas dadas de baja seguían navegando a esa velocidad, y en los registros no había ni un rechazo que lo delatara. La corrección fue reemplazar ese <code>DEFAULT</code> por un rechazo explícito con su motivo registrado, y agregar una alarma por cantidad de rechazos por hora: un número que de golpe sube o baja a cero dice que algo cambió.</p></div></section>
+<section><h2>Servidores comerciales y en la nube: qué cambia y qué no</h2><div class="prose"><p>FreeRADIUS no es la única opción. Algunos ejemplos públicos del mercado:</p><ul><li><b>Servidores RADIUS comerciales</b>, como Radiator, con soporte del fabricante y extensiones propias.</li><li><b>Plataformas de control de acceso de redes empresariales</b>, como Cisco ISE o Aruba ClearPass, pensadas sobre todo para Wi-Fi y redes de oficina.</li><li><b>Plataformas de gestión de suscriptores</b> de los grandes fabricantes de redes, que suman a RADIUS la base de clientes, las reglas de políticas y la conexión con el BSS.</li><li><b>RADIUS como servicio en la nube</b>, que se contrata por usuario y apunta sobre todo a redes Wi-Fi de empresas.</li><li><b>Interfaces web sobre FreeRADIUS</b>, como daloRADIUS u OpenWISP RADIUS, que agregan pantallas para cargar clientes y planes.</li></ul><p><b>Lo que cambia</b> entre unos y otros es la forma de configurarlos (archivos, pantallas o una API), cuántos pedidos por segundo aguantan, cómo se duplican, quién responde de madrugada y cuánto cuestan. <b>Lo que no cambia</b> es casi todo lo demás: el protocolo, los diccionarios y los atributos de cada marca de BNG, la separación entre buscar, comprobar y responder, la idea de grupos y excepciones, y la necesidad de una base propia que el servicio de órdenes mantenga al día. Por eso lo que aprendiste con FreeRADIUS se traslada casi entero a cualquier otro. La comparación de construir o comprar, con números, está en el capítulo <a href="16-operar-y-elegir.html">Operar y elegir</a>.</p></div><div class="ml"><b>En la práctica</b><p>Cuando un cliente «no conecta» y el BNG muestra rechazos, el orden que más ahorra es el del recorrido. ¿El pedido llegó al servidor? Si no hay ni una línea en el registro, el BNG no está en la lista de clientes o su secreto no coincide. ¿Se encontró al usuario en <code>authorize</code>? Si no, la ficha no existe o la llave no es la que llega (una línea vieja, un usuario mal escrito). ¿Falló en <code>authenticate</code>? Entonces es la clave. ¿Pasó todo y el cliente igual no navega? Entonces el problema está en la respuesta: un perfil que no existe en ese BNG o un atributo de otra marca.</p></div><div class="prose"><p>La idea que queda de este capítulo: <b>el servidor RADIUS es un enrutador de decisiones: lee la base, aplica reglas simples y delega lo complejo a un servicio propio.</b></p></div><div class="quiz"><h3>Pruébate</h3><details><summary>¿Qué hace la sección <code>authorize</code> y por qué su nombre confunde?</summary><p>Busca al usuario, trae sus datos y anota cómo hay que comprobar su identidad (<code>Auth-Type</code>). No decide si entra: eso pasa en <code>authenticate</code>, donde se comprueba la clave.</p></details><details><summary>Llega un pedido de un BNG que no está en <code>clients.conf</code>. ¿Qué responde FreeRADIUS?</summary><p>Nada: lo descarta sin respuesta y deja una línea en el registro. El BNG no recibe ni un Access-Reject.</p></details><details><summary>¿En qué se diferencian <code>radcheck</code> y <code>radreply</code>?</summary><p><code>radcheck</code> guarda lo que se comprueba o se anota internamente para cada usuario (por ejemplo la clave esperada, que va a la lista <code>control</code>); <code>radreply</code> guarda lo que viaja en la respuesta.</p></details><details><summary>Elena está en los grupos <code>PLAN-200-X</code> (prioridad 1) y <code>PLAN-200-Y</code> (prioridad 2). Pregunta <code>BNG-NORTE-1</code> y el primer grupo coincide. ¿Se lee el segundo?</summary><p>No, salvo que el primer grupo tenga <code>Fall-Through = Yes</code> en su respuesta. El módulo pasa al grupo siguiente solo si el anterior no coincidió o si pidió seguir de largo.</p></details><details><summary>Tu servicio, llamado por el módulo <code>rest</code> en <code>authorize</code>, contesta 404. ¿Qué código de retorno ve FreeRADIUS?</summary><p><code>notfound</code>. Un 401 sería <code>reject</code>, un 204 <code>ok</code> sin atributos, un 200 con cuerpo <code>ok</code> o <code>updated</code>, y un 5xx <code>fail</code>.</p></details><details><summary>¿Por qué es peligrosa una entrada <code>DEFAULT</code> con un plan de velocidad?</summary><p>Porque responde a cualquier usuario que no coincidió con nada: cada error de la base o cada baja que no llegó se convierte en Internet gratis, sin rechazos que lo delaten.</p></details></div><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué diferencia hay entre las licencias GPL y MIT, y qué obliga la GPL a quien modifica FreeRADIUS y lo distribuye?<small>Pista: busca «GPL vs MIT obligaciones al distribuir».</small></li><li>¿Qué es un grupo de conexiones (<i>connection pool</i>) a una base de datos y por qué el módulo SQL de FreeRADIUS abre varias conexiones al arrancar?<small>Pista: busca «database connection pool».</small></li><li>¿Qué es EAP y por qué casi todo el código de autenticación de FreeRADIUS existe por las redes Wi-Fi de empresas y no por los BNG?<small>Pista: busca «EAP 802.1X FreeRADIUS».</small></li><li>¿Qué es LDAP y por qué tantas instalaciones de FreeRADIUS leen los usuarios de un directorio en lugar de SQL?<small>Pista: busca «LDAP directorio autenticación».</small></li><li>¿Qué es una expresión regular y qué significan <code>^</code> y <code>=~</code> en una condición?<small>Pista: busca «expresiones regulares ancla inicio».</small></li></ol></div><div class="vids"><span>Para saber más</span><a class="vid" href="https://www.freeradius.org/documentation/freeradius-server/3.2.12/" target="_blank" rel="noopener">Documentación oficial de FreeRADIUS 3.2 (inglés) <small>referencia</small></a><a class="vid" href="https://www.freeradius.org/documentation/freeradius-server/3.2.12/tutorials/sql_user.html" target="_blank" rel="noopener">Configurar un usuario en SQL, tutorial oficial de FreeRADIUS (inglés) <small>tutorial</small></a><a class="vid" href="https://www.freeradius.org/documentation/freeradius-server/3.2.12/unlang/index.html" target="_blank" rel="noopener">El lenguaje unlang, documentación oficial (inglés) <small>referencia</small></a><a class="vid" href="https://github.com/FreeRADIUS/freeradius-server/blob/v3.2.x/raddb/sites-available/default" target="_blank" rel="noopener">El servidor virtual de fábrica, sites-available/default (inglés) <small>código</small></a><a class="vid" href="https://github.com/FreeRADIUS/freeradius-server/blob/v3.2.x/doc/modules/rlm_sql" target="_blank" rel="noopener">La documentación del módulo SQL, doc/modules/rlm_sql (inglés) <small>referencia</small></a><a class="vid" href="https://github.com/FreeRADIUS/freeradius-server/blob/v3.2.x/raddb/mods-available/rest" target="_blank" rel="noopener">La configuración del módulo REST, mods-available/rest (inglés) <small>código</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const SECS=[['puerta','La puerta (clientes)'],['authorize','authorize'],['authenticate','authenticate'],['post-auth','post-auth'],['respuesta','Respuesta']];
+  const ELENA='OLT-NORTE-1 xpon 0/5/3:1', MARCOS='OLT-NORTE-1 xpon 0/5/0:27';
+  function req(u,nas,extra){return Object.assign({'User-Name':u,'NAS-Identifier':nas},extra||{});}
+  function base(usuario,nas,clave,claveEsperada,grupo,attrs,modo,extraReq){
+    const pasos=[];const R=req(usuario,nas,extraReq);
+    pasos.push({sec:'puerta',mod:'clients',rc:'ok',t:'El paquete viene de 192.0.2.11, que está en clients.conf como '+nas+'. La firma Message-Authenticator cuadra con su secreto.',req:R});
+    pasos.push({sec:'authorize',mod:'preprocess',rc:'ok',t:'Revisa y ordena los atributos del pedido. Nada que cambiar.'});
+    pasos.push({sec:'authorize',mod:'chap',rc:'noop',t:'No hay CHAP-Password en el pedido: este no es trabajo suyo.'});
+    pasos.push({sec:'authorize',mod:'files',rc:'noop',t:'El archivo users no tiene ninguna entrada para «'+usuario+'».'});
+    if(claveEsperada===null){
+      if(modo==='rest')pasos.push({sec:'authorize',mod:'rest',rc:'notfound',t:'GET http://127.0.0.1:8080/radius/autorizar?usuario='+encodeURIComponent(usuario)+'&nas='+nas+' → HTTP 404. El módulo lo traduce en notfound.'});
+      else pasos.push({sec:'authorize',mod:'sql',rc:'notfound',t:'radcheck: 0 filas. radusergroup: 0 grupos. No sabe nada de este usuario.'});
+      pasos.push({sec:'authorize',mod:'pap',rc:'noop',t:'Hay User-Password, pero ninguna clave esperada en control: no puede anotar Auth-Type. En el registro: «No "known good" password found for the user».'});
+      pasos.push({sec:'authenticate',mod:'(ninguno)',rc:'reject',t:'No hay Auth-Type: la sección no corre. «No Auth-Type found: rejecting the user via Post-Auth-Type = Reject».',salta:true});
+      pasos.push({sec:'post-auth',mod:'REJECT: sql',rc:'ok',t:'Post-Auth-Type REJECT: guarda el intento fallido en la tabla radpostauth (usuario, respuesta, hora).'});
+      pasos.push({sec:'post-auth',mod:'REJECT: attr_filter',rc:'noop',t:'Filtra los atributos que no deben ir en un Access-Reject. No había ninguno.'});
+      pasos.push({sec:'respuesta',mod:'Access-Reject',rc:'reject',t:'Access-Reject al BNG. El motivo queda en el registro y en radpostauth: el BNG no lo necesita, soporte sí.',fin:'reject'});
+      return pasos;
+    }
+    const ctl={'Cleartext-Password':claveEsperada};
+    if(modo==='rest')pasos.push({sec:'authorize',mod:'rest',rc:'updated',t:'GET http://127.0.0.1:8080/radius/autorizar?usuario='+encodeURIComponent(usuario)+'&nas='+nas+' → HTTP 200 con un JSON: la clave esperada para control y los atributos para reply. Tu servicio decidió el plan.',ctl:ctl,rep:attrs});
+    else pasos.push({sec:'authorize',mod:'sql',rc:'updated',t:'radcheck: Cleartext-Password := '+claveEsperada+' (va a control). radusergroup: '+grupo+'. radgroupcheck coincide y radgroupreply aporta '+Object.keys(attrs).length+' atributos (van a reply).',ctl:ctl,rep:attrs});
+    pasos.push({sec:'authorize',mod:'pap',rc:'updated',t:'Hay User-Password y una clave esperada: anota Auth-Type := PAP en control.',ctl:{'Auth-Type':'PAP'}});
+    if(clave!==claveEsperada){
+      pasos.push({sec:'authenticate',mod:'Auth-Type PAP: pap',rc:'reject',t:'Compara la clave recibida con «'+claveEsperada+'»: no coincide. En el registro: «Login incorrect (pap: Cleartext password does not match "known good" password)».'});
+      pasos.push({sec:'post-auth',mod:'REJECT: sql',rc:'ok',t:'Post-Auth-Type REJECT: guarda el rechazo en radpostauth.'});
+      pasos.push({sec:'post-auth',mod:'REJECT: attr_filter',rc:'updated',t:'Quita de reply la política y el resto: un Access-Reject no lleva las condiciones del plan.',limpiar:true});
+      pasos.push({sec:'respuesta',mod:'Access-Reject',rc:'reject',t:'Access-Reject. Fíjate: authorize había armado todo el plan, y aun así se rechaza. Quien decide es la comprobación de la clave.',fin:'reject'});
+      return pasos;
+    }
+    pasos.push({sec:'authenticate',mod:'Auth-Type PAP: pap',rc:'ok',t:'Compara la clave recibida con «'+claveEsperada+'»: coincide.'});
+    pasos.push({sec:'post-auth',mod:'sql',rc:'ok',t:'Registra el resultado con la consulta de post-auth del módulo.'});
+    pasos.push({sec:'post-auth',mod:'attr_filter',rc:'noop',t:'Revisa los atributos de la respuesta: todos pueden salir.'});
+    pasos.push({sec:'respuesta',mod:'Access-Accept',rc:'ok',t:'Access-Accept al BNG con todo lo que quedó en reply. Lo que está en control no sale nunca a la red.',fin:'accept'});
+    return pasos;
+  }
+  function escenario(id,modo){
+    if(id==='elena')return base(ELENA,'BNG-NORTE-1','ipoe-acacias','ipoe-acacias','PLAN-200-X',{'X-Perfil-Servicio':'PLAN-200','Framed-Pool':'ACACIAS-CGN','Acct-Interim-Interval':'900'},modo,{'ADSL-Agent-Remote-Id':'EJMP0001A2B3'});
+    if(id==='marcos')return base(MARCOS,'BNG-NORTE-1','ipoe-acacias','ipoe-acacias','SUSPENDIDO-X',{'X-Perfil-Servicio':'SUSPENDIDO','X-Redireccion-Portal':'http://pagos.fibraejemplo.example/portal','Framed-Pool':'ACACIAS-CGN'},modo);
+    if(id==='jgomez')return base('jgomez@fibraejemplo','BNG-NORTE-1','otra-clave','gomez-2024','PLAN-200-X',{'X-Perfil-Servicio':'PLAN-200','Acct-Interim-Interval':'900'},modo);
+    if(id==='desconocida')return base('OLT-NORTE-1 xpon 0/5/3:63','BNG-NORTE-1','ipoe-acacias',null,null,{},modo);
+    return [
+      {sec:'puerta',mod:'clients',rc:'descartado',t:'192.0.2.99 no está en clients.conf. FreeRADIUS no sabe con qué secreto verificarlo y lo descarta sin responder: «Ignoring request to auth address * port 1812 bound to server default from unknown client 192.0.2.99». Ninguna sección corre.',req:req('OLT-NORTE-1 xpon 0/5/3:1','BNG-NORTE-9')},
+      {sec:'respuesta',mod:'(nada)',rc:'descartado',t:'No hay respuesta. El equipo esperará, repetirá el pedido unas veces y se rendirá. Para él, el servidor está caído.',fin:'nada'}
+    ];
+  }
+  let pasos=[],i=0;
+  function estado(){
+    const req={},ctl={},rep={},nuevos={ctl:{},rep:{}};
+    for(let k=0;k<=i;k++){const p=pasos[k];
+      if(p.req)Object.assign(req,p.req);
+      if(p.ctl){Object.assign(ctl,p.ctl);if(k===i)Object.assign(nuevos.ctl,p.ctl);}
+      if(p.rep){Object.assign(rep,p.rep);if(k===i)Object.assign(nuevos.rep,p.rep);}
+      if(p.limpiar)Object.keys(rep).forEach(x=>delete rep[x]);
+    }
+    return {req,ctl,rep,nuevos};
+  }
+  function lista(titulo,obj,nuevos){
+    const ks=Object.keys(obj);
+    return '<div class="a6a-lista"><b>'+titulo+'</b>'+(ks.length?ks.map(k=>'<div'+(nuevos&&k in nuevos?' class="nuevo"':'')+'>'+k+' = '+obj[k]+'</div>').join(''):'<div>(vacía)</div>')+'</div>';
+  }
+  function pintar(){
+    const p=pasos[i];
+    const visitadas=new Set(pasos.slice(0,i+1).map(x=>x.sec));
+    const saltadas=new Set(pasos.filter(x=>x.salta).map(x=>x.sec));
+    $('#a6a-tubo').innerHTML=SECS.map(([id,nom])=>{
+      const mods=pasos.map((x,k)=>({x,k})).filter(o=>o.x.sec===id);
+      const cls='a6a-sec'+(p.sec===id?' act':'')+((saltadas.has(id)&&visitadas.has(id))?' salto':'');
+      return '<div class="'+cls+'"><h4>'+nom+'</h4>'+(mods.length?mods.map(o=>'<div class="a6a-mod'+(o.k<i?' hecho':'')+(o.k===i?' act':'')+'"><span>'+o.x.mod+'</span>'+(o.k<=i?'<b class="rc-'+o.x.rc+'">'+o.x.rc+'</b>':'')+'</div>').join(''):'<div class="a6a-mod"><span>no se llega</span></div>')+'</div>';
+    }).join('');
+    const e=estado();
+    $('#a6a-out').innerHTML='<span class="big">Paso '+(i+1)+' de '+pasos.length+' · '+p.sec+' · '+p.mod+' → <span class="rc-'+p.rc+'">'+p.rc+'</span></span><span>'+p.t+'</span>'+
+      (p.fin==='accept'?'<span class="ok">El BNG abre la sesión con estos atributos.</span>':p.fin==='reject'?'<span class="warn">El BNG no abre la sesión.</span>':p.fin==='nada'?'<span class="warn">Silencio: ni Accept ni Reject.</span>':'');
+    $('#a6a-listas').innerHTML=lista('request (lo que mandó el BNG)',e.req)+lista('control (notas internas)',e.ctl,e.nuevos.ctl)+lista('reply (lo que saldrá)',e.rep,e.nuevos.rep);
+    $('#a6a-ant').disabled=i===0;$('#a6a-sig').disabled=i===pasos.length-1;$('#a6a-fin').disabled=i===pasos.length-1;
+  }
+  function cargar(){pasos=escenario($('#a6a-esc').value,$('#a6a-modo').value);i=0;pintar();}
+  $('#a6a-sig').addEventListener('click',()=>{if(i<pasos.length-1){i++;pintar();}});
+  $('#a6a-ant').addEventListener('click',()=>{if(i>0){i--;pintar();}});
+  $('#a6a-fin').addEventListener('click',()=>{i=pasos.length-1;pintar();});
+  $('#a6a-esc').addEventListener('change',cargar);
+  $('#a6a-modo').addEventListener('change',cargar);
+  cargar();
+})();
+</script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const raiz=document.getElementById('06-lab-2');
+  const U='OLT-NORTE-1 xpon 0/5/3:1';
+  const VEL={'PLAN-200':[200000,100000],'PLAN-500':[500000,250000],'SUSPENDIDO':[1000,1000]};
+  const POLITICAS_BNG=['PLAN-200','PLAN-500','PLAN-1000','SUSPENDIDO'];
+  let perfilX=null, opComun='=', opExc=':=';
+  function tablas(){
+    const P=$('#a6b-plan').value, ft=$('#a6b-ft').checked;
+    const px=perfilX===null?P:perfilX;
+    const gx=[{a:'X-Perfil-Servicio',op:':=',v:px,editX:true},{a:'Framed-Pool',op:':=',v:'ACACIAS-CGN'}];
+    if(P==='SUSPENDIDO')gx.push({a:'X-Redireccion-Portal',op:':=',v:'http://pagos.fibraejemplo.example/portal'});
+    if(ft)gx.push({a:'Fall-Through',op:'=',v:'Yes'});
+    const gy=[{a:'Y-Tasa-Bajada-Kbps',op:':=',v:String(VEL[P][0])},{a:'Y-Tasa-Subida-Kbps',op:':=',v:String(VEL[P][1])},{a:'Y-Nombre-Servicio',op:':=',v:P},{a:'Framed-Pool',op:':=',v:'PINOS-CGN'}];
+    if(P==='SUSPENDIDO'){gy.push({a:'Y-Filtro-Entrada',op:':=',v:'SOLO-PORTAL'});gy.push({a:'Y-URL-Redireccion',op:':=',v:'http://pagos.fibraejemplo.example/portal'});}
+    if(ft)gy.push({a:'Fall-Through',op:'=',v:'Yes'});
+    return {
+      radcheck:[{u:U,a:'Cleartext-Password',op:':=',v:'ipoe-acacias'}],
+      radreply:[{u:U,a:'Acct-Interim-Interval',op:opExc,v:'300',on:$('#a6b-exc').checked,editOp:'exc'},{u:U,a:'Fall-Through',op:'=',v:'No',on:$('#a6b-ftno').checked}],
+      radusergroup:[{g:P+'-X',pr:1},{g:P+'-Y',pr:2},{g:'COMUN',pr:3}],
+      radgroupcheck:[{g:P+'-X',a:'NAS-Identifier',op:'=~',v:'^BNG-NORTE-'},{g:P+'-Y',a:'NAS-Identifier',op:'==',v:'BNG-SUR-1'}],
+      radgroupreply:[].concat(gx.map(r=>Object.assign({g:P+'-X'},r)),gy.map(r=>Object.assign({g:P+'-Y'},r)),[{g:'COMUN',a:'Acct-Interim-Interval',op:opComun,v:'900',editOp:'comun'}])
+    };
+  }
+  function correr(T){
+    const nas=$('#a6b-nas').value, clave=$('#a6b-clave').value;
+    const pedido={'User-Name':U,'NAS-Identifier':nas}, control={}, reply={}, origen={}, traza=[], marca={};
+    const mk=(t,i,c)=>{marca[t+i]=c;};
+    function cmp(r){if(r.op==='==')return pedido[r.a]===r.v;if(r.op==='=~')return new RegExp(r.v).test(pedido[r.a]||'');return true;}
+    function poner(r,src){if(r.op===':='||(r.op==='='&&!(r.a in reply))){reply[r.a]=r.v;origen[r.a]=src;return true;}return false;}
+    // 1. radcheck
+    const ch=T.radcheck;let okCheck=true;
+    ch.forEach((r,i)=>{if(r.op===':='){control[r.a]=r.v;}else if(!cmp(r))okCheck=false;mk('radcheck',i,'usada');});
+    traza.push({t:'radcheck: '+ch.length+' fila. Cleartext-Password va a control (no se compara aquí).'});
+    // 2. radreply
+    let leerGrupos=true;
+    if(okCheck){T.radreply.forEach((r,i)=>{if(!r.on){mk('radreply',i,'inactiva');return;}
+      if(r.a==='Fall-Through'){leerGrupos=r.v!=='No';mk('radreply',i,'usada');return;}
+      const p=poner(r,'radreply');mk('radreply',i,p?'usada':'saltada');});
+      const act=T.radreply.filter(r=>r.on);
+      traza.push({t:'radreply: '+(act.length?act.map(r=>r.a+' '+r.op+' '+r.v).join(', '):'nada para Elena')+'.'});}
+    // 3-5. grupos
+    if(!leerGrupos){traza.push({t:'Fall-Through = No en radreply: el módulo no lee ningún grupo.',no:true});T.radusergroup.forEach((r,i)=>mk('radusergroup',i,'saltada'));}
+    else{
+      let seguir=true;
+      T.radusergroup.forEach((ug,i)=>{
+        if(!seguir){mk('radusergroup',i,'saltada');T.radgroupreply.forEach((r,j)=>{if(r.g===ug.g)mk('radgroupreply',j,'saltada');});T.radgroupcheck.forEach((r,j)=>{if(r.g===ug.g)mk('radgroupcheck',j,'saltada');});traza.push({t:ug.g+' (prioridad '+ug.pr+'): no se lee; el grupo anterior coincidió sin Fall-Through = Yes.',no:true});return;}
+        const gc=T.radgroupcheck.map((r,j)=>({r,j})).filter(o=>o.r.g===ug.g);
+        const coincide=gc.every(o=>cmp(o.r));
+        gc.forEach(o=>mk('radgroupcheck',o.j,cmp(o.r)?'usada':'nocoincide'));
+        if(!coincide){mk('radusergroup',i,'nocoincide');T.radgroupreply.forEach((r,j)=>{if(r.g===ug.g)mk('radgroupreply',j,'saltada');});traza.push({t:ug.g+' (prioridad '+ug.pr+'): el chequeo no coincide con '+nas+'; pasa al siguiente.',no:true});return;}
+        mk('radusergroup',i,'usada');
+        let ft=false;const aport=[];
+        T.radgroupreply.forEach((r,j)=>{if(r.g!==ug.g)return;
+          if(r.a==='Fall-Through'){ft=r.v==='Yes';mk('radgroupreply',j,'usada');return;}
+          const p=poner(r,ug.g);mk('radgroupreply',j,p?'usada':'saltada');if(p)aport.push(r.a);else aport.push(r.a+' (no: ya estaba y el operador es =)');});
+        traza.push({t:ug.g+' (prioridad '+ug.pr+'): coincide y aporta '+(aport.join(', ')||'nada')+'.'+(ft?' Tiene Fall-Through = Yes: sigue.':'')});
+        seguir=ft;
+      });
+    }
+    // authenticate
+    const okClave=control['Cleartext-Password']===clave;
+    return {reply,origen,traza,marca,okClave};
+  }
+  function fila(t,i,cels,M){return '<tr class="'+(M[t+i]||'')+'">'+cels.map(c=>'<td>'+c+'</td>').join('')+'</tr>';}
+  function selOp(cual,actual){return '<select data-op="'+cual+'" aria-label="Operador">'+[':=','='].map(o=>'<option'+(o===actual?' selected':'')+'>'+o+'</option>').join('')+'</select>';}
+  function pintar(){
+    const T=tablas(), R=correr(T), M=R.marca;
+    let h='';
+    h+='<div class="a6b-t"><h4>radcheck</h4><table>'+T.radcheck.map((r,i)=>fila('radcheck',i,['…0/5/3:1',r.a,r.op,r.v],M)).join('')+'</table></div>';
+    h+='<div class="a6b-t"><h4>radreply</h4><table>'+T.radreply.map((r,i)=>fila('radreply',i,['…0/5/3:1',r.a,r.editOp?selOp('exc',r.op):r.op,r.v],M)).join('')+'</table></div>';
+    h+='<div class="a6b-t"><h4>radusergroup</h4><table>'+T.radusergroup.map((r,i)=>fila('radusergroup',i,['…0/5/3:1',r.g,'prioridad '+r.pr],M)).join('')+'</table></div>';
+    h+='<div class="a6b-t"><h4>radgroupcheck</h4><table>'+T.radgroupcheck.map((r,i)=>fila('radgroupcheck',i,[r.g,r.a,r.op,r.v],M)).join('')+'<tr><td colspan="4" class="a6b-src">COMUN no tiene chequeo: siempre coincide</td></tr></table></div>';
+    h+='<div class="a6b-t" style="grid-column:1/-1"><h4>radgroupreply</h4><table>'+T.radgroupreply.map((r,i)=>fila('radgroupreply',i,[r.g,r.a,r.editOp?selOp('comun',r.op):r.op,r.editX?'<input type="text" id="a6b-px" value="'+r.v+'" aria-label="Valor de X-Perfil-Servicio" size="11">':r.v],M)).join('')+'</table></div>';
+    $('#a6b-tablas').innerHTML=h;
+    const px=$('#a6b-px');
+    px.addEventListener('change',()=>{perfilX=px.value.trim()||null;pintar();});
+    raiz.querySelectorAll('[data-op]').forEach(s=>s.addEventListener('change',()=>{if(s.dataset.op==='comun')opComun=s.value;else opExc=s.value;pintar();}));
+    const nas=$('#a6b-nas').value;
+    let out='<ol class="a6b-traza">'+R.traza.map(x=>'<li class="'+(x.no?'no':'')+'">'+x.t+'</li>').join('')+'</ol>';
+    if(!R.okClave){out='<span class="warn">Access-Reject: la clave no coincide con la de radcheck (lo decide pap en authenticate).</span>'+out;}
+    else{
+      const ks=Object.keys(R.reply);
+      out='<span class="ok">Access-Accept para '+nas+'</span>'+(ks.length?ks.map(k=>'<span>'+k+' = '+R.reply[k]+' <span class="a6b-src">← '+R.origen[k]+'</span></span>').join(''):'<span class="warn">sin ningún atributo: el BNG aplicará su perfil por defecto</span>')+out;
+      const avisos=[];
+      const pol=R.reply['X-Perfil-Servicio'];
+      if(nas==='BNG-NORTE-1'&&!pol&&ks.length)avisos.push('No viaja ningún X-Perfil-Servicio: BNG-NORTE-1 no sabe qué política aplicar.');
+      if(nas==='BNG-NORTE-1'&&pol&&POLITICAS_BNG.indexOf(pol)<0)avisos.push('BNG-NORTE-1 no tiene una política llamada «'+pol+'»: según el equipo, rechaza la sesión o aplica su perfil por defecto. Las tablas no lo saben.');
+      if(nas==='BNG-NORTE-1'&&!R.reply['Framed-Pool'])avisos.push('Sin Framed-Pool: el BNG usará su pool por defecto, que puede no ser el del barrio.');
+      if(!R.reply['Acct-Interim-Interval'])avisos.push('Sin Acct-Interim-Interval: el BNG no mandará avisos intermedios de contabilidad, o usará su valor local. ¿Faltó Fall-Through para llegar a COMUN?');
+      if($('#a6b-exc').checked&&R.reply['Acct-Interim-Interval']==='900')avisos.push('La excepción de Elena (300) se perdió: el grupo COMUN usa := y la pisó.');
+      out+=avisos.map(a=>'<span class="warn">'+a+'</span>').join('');
+    }
+    $('#a6b-out').innerHTML=out;
+  }
+  ['#a6b-nas','#a6b-clave','#a6b-ft','#a6b-exc','#a6b-ftno'].forEach(s=>$(s).addEventListener('change',pintar));
+  $('#a6b-plan').addEventListener('change',()=>{perfilX=null;pintar();});
+  pintar();
+})();
+</script>
+</body>
+</html>

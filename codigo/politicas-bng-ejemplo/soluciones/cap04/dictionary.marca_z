@@ -1,0 +1,11 @@
+# Marca Z (inventada), solo para la práctica del capítulo 04.
+# Su número de empresa, 4000000002, es FICTICIO: la IANA no lo asignó a nadie.
+# La marca Z describe el plan con UN solo atributo de texto, «bajada/subida» en megas,
+# y el portal cautivo con un número de grupo (0 = sin restricción, 7 = solo portal).
+
+VENDOR		Marca-Z		4000000002
+BEGIN-VENDOR	Marca-Z
+ATTRIBUTE	Z-Velocidad			1	string	# "500/250" (megas)
+ATTRIBUTE	Z-Grupo-Acceso			2	integer	# 0 libre, 7 solo portal
+ATTRIBUTE	Z-Portal			3	string
+END-VENDOR	Marca-Z

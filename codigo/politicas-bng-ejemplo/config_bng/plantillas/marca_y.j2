@@ -1,0 +1,23 @@
+{#- Plantilla de la marca Y (inventada): BNG-SUR-1. Los mismos datos, otra sintaxis:
+    una línea por objeto con pares clave=valor y velocidades en megas. -#}
+## {{ bng.nombre }} (marca Y) -- generado desde config_bng/datos: no editar a mano
+hostname {{ bng.nombre }}
+ha role={{ bng.redundancia.rol }} priority={{ bng.redundancia.prioridad }}{% if bng.redundancia.get("par") %} peer={{ bng.redundancia.par }}{% endif %}
+{%- for i in bng.interfaz %}
+port {{ i.nombre }} svlan={{ i.get("s-vlan", []) | join("+") }} desc="{{ i.get("descripcion", "") }}"
+{%- endfor %}
+{%- for p in bng.pool %}
+ip-pool {{ p.nombre }} kind={{ p.tipo }} net={{ p.prefijo }}{% if p.get("descripcion") %} desc="{{ p.descripcion }}"{% endif %}
+{%- endfor %}
+{%- for p in bng.perfil %}
+qos-policy {{ p.nombre }} down={{ p["bajada-kbps"] | megas }} up={{ p["subida-kbps"] | megas }}
+{%- endfor %}
+{%- if bng.perfil | selectattr("portal", "true") | list %}
+acl SOLO-PORTAL permit=dns,portal-pago deny=any
+{%- endif %}
+nat44 public={{ bng.cgnat["pool-publico"] }} ports={{ bng.cgnat["puertos-por-cliente"] }}
+aaa radius interim={{ bng.radius.interim }} message-authenticator={{ "required" if bng.radius["exigir-message-authenticator"] else "optional" }}
+{%- for s in bng.radius.servidor | sort(attribute="prioridad") %}
+aaa radius server={{ s.nombre }} at={{ s.direccion }}:{{ s.auth }}/{{ s.acct }} prio={{ s.prioridad }} secret=@boveda/radius/{{ bng.nombre }}
+{%- endfor %}
+aaa coa port={{ bng.radius.coa.puerto }} allow={{ bng.radius.coa.get("cliente-permitido", []) | join(",") }} secret=@boveda/radius/{{ bng.nombre }}

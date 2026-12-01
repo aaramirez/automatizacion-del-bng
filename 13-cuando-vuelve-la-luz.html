@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="es">
+<head>
+<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-KX76XF8R');</script>
+<!-- End Google Tag Manager -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Escala y redundancia · Automatizar el BNG: RADIUS, políticas y configuración como código · Automatizar el BNG: RADIUS, políticas y configuración como código</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Cómo se construye el software que gestiona los BNG de un operador: el servidor RADIUS y su base de suscriptores, los atributos de cada fabricante, el servicio que convierte las órdenes del negocio en RADIUS y CoA, la contabilidad, la configuración del BNG como código con plantillas, NETCONF y gNMI, y la escala, la seguridad, las pruebas y la operación de todo eso.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400;1,8..60,600&display=swap">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-KX76XF8R"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->
+<div class="wrap" data-page="cuando-vuelve-la-luz">
+<header class="topbar"><a class="brand" href="index.html"><b>Automatizar</b> el BNG</a><span class="eyebrow">Curso visual e interactivo · Telco</span><a class="al-sitio" href="https://aaramirez.github.io/">← Todos los cursos</a></header>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Ruta de aprendizaje"></nav>
+<main>
+<header class="page-head"><span class="num">CAPÍTULO 13 DE 16</span><h1>Cuando vuelve la luz: escala y alta disponibilidad de RADIUS</h1><p class="lede">Un servidor RADIUS pasa el día contestando unos pocos pedidos por segundo, hasta que vuelve la luz en la zona norte y veinte mil casas piden sesión en el mismo minuto. Este capítulo dimensiona el lado del software para ese minuto: la base de datos que no da abasto, los reintentos que empeoran todo, los límites que lo frenan y el segundo servidor que entra cuando el primero se cae.</p></header>
+<section><div class="prose"><p>Es martes y es la una y cuarto de la madrugada. Hace hora y media que una falla en una subestación dejó sin energía la zona norte de la ciudad: Las Acacias y una docena de barrios más, unas veinte mil casas con fibra de Fibra Ejemplo. Ramiro, el desarrollador líder del servicio de órdenes y del servidor RADIUS, no está de guardia, pero dejó el teléfono con sonido. Sabe que lo difícil no fue el apagón. Lo difícil viene ahora.</p><p>Vuelve la luz. En menos de dos minutos, veinte mil equipos de fibra se encienden, se sincronizan con su OLT y piden sesión a <code>BNG-NORTE-1</code> y <code>BNG-NORTE-2</code>. Cada pedido de sesión se convierte en una pregunta a <code>radius-1</code> o a <code>radius-2</code>, y cada pregunta, en varias consultas a la base de suscriptores. A la una y diecisiete, el tablero de Rodrigo, el ingeniero de guardia del NOC, muestra que el tiempo de respuesta de RADIUS pasó de 4 milisegundos a 6 segundos. Los BNG empiezan a repetir los pedidos. Los equipos de las casas, también.</p><p>Este capítulo cuenta qué pasa en el servidor ese minuto y cómo se construye para que a la una y veinte todos naveguen.</p></div></section>
+<section><h2>La tormenta de sesiones en una línea</h2><div class="prose"><p>La <b>tormenta de sesiones</b> (<i>session storm</i>, también <i>login storm</i>) es el aluvión de pedidos de sesión que llega al BNG cuando miles de equipos se encienden a la vez, por ejemplo al volver la luz. El curso «BNG» la cuenta desde el lado de la red en <a href="https://aaramirez.github.io/bng/10-escala-y-alta-disponibilidad.html" target="_blank" rel="noopener">Escala y alta disponibilidad</a>: el plano de control del BNG se llena, los equipos de las casas reintentan y, sin un <b>límite de tasa</b> (<i>rate limiting</i>), el BNG trabaja al cien por ciento y casi nadie entra.</p><p>Aquí miramos el otro lado del cable. Cada sesión que el BNG intenta abrir es un <b>Access-Request</b> (pedido de acceso) al servidor RADIUS (<i>Remote Authentication Dial-In User Service</i>, servicio de autenticación remota de usuarios), y cada sesión que abre manda después un <b>Accounting-Request</b> de inicio (el registro de contabilidad que dice «esta sesión empezó»). Si el BNG está bien protegido pero el servidor RADIUS no, el cuello de botella solo se muda de lugar: el BNG acepta los pedidos a tiempo, los reenvía al servidor y el servidor tarda tanto en contestar que el BNG los da por perdidos.</p></div><div class="analogia"><b>Imagínalo así</b><p>Piensa en la cocina de un restaurante el día de la madre. El salón tiene un portero que deja entrar a la gente de a poco (el límite de tasa del BNG), pero adentro todos los platos pasan por un solo cocinero que tiene que ir a la despensa a buscar cada ingrediente. Si el cocinero tarda, los mozos vuelven a la cocina a preguntar por el mismo pedido, el cocinero se distrae contestando y cocina más lento. Lo que salva la noche no es un portero más estricto, sino que el cocinero tenga los ingredientes a mano, que los mozos no pregunten dos veces y que los postres, que pueden esperar, se preparen en otra mesa.</p></div><div class="prose"><p>La despensa es la base de suscriptores, los mozos que preguntan dos veces son las retransmisiones del BNG y los postres son la contabilidad.</p></div><figure class="fig fig-flujo" id="13-diagrama-1"><div class="lienzo"><svg viewBox="0 0 960 560" style="min-width:760px" role="img" aria-label="Flujo de la tormenta vista desde RADIUS: el equipo pide sesión, el BNG manda un Access-Request, el servidor hace tres consultas a una base saturada; a los 3 segundos el BNG repite el mismo pedido, a los 4 segundos el equipo pide sesión de nuevo y el BNG manda un pedido nuevo; la respuesta del primer pedido llega a los 7 segundos, cuando nadie la espera">
+  <defs>
+    <marker id="a131-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+    <marker id="a131-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-tra)"/></marker>
+    <marker id="a131-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-red)"/></marker>
+    <marker id="a131-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-enl)"/></marker>
+    <marker id="a131-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-fis)"/></marker>
+    <marker id="a131-gris" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" class="fl-muted"/></marker>
+  </defs>
+  <rect x="15.0" y="14" width="170" height="52" rx="10" class="caja"/>
+  <text x="100" y="36" text-anchor="middle" class="t t-b">Equipo de la casa</text>
+  <text x="100" y="54" text-anchor="middle" class="t t-s t-m">Las Acacias</text>
+  <line x1="100" y1="66" x2="100" y2="520" class="vida"/>
+  <rect x="215.0" y="14" width="170" height="52" rx="10" class="caja"/>
+  <text x="300" y="36" text-anchor="middle" class="t t-b">BNG-NORTE-1</text>
+  <text x="300" y="54" text-anchor="middle" class="t t-s t-m">cliente RADIUS</text>
+  <line x1="300" y1="66" x2="300" y2="520" class="vida"/>
+  <rect x="415.0" y="14" width="170" height="52" rx="10" class="c-apl"/>
+  <text x="500" y="36" text-anchor="middle" class="t t-b">radius-1</text>
+  <text x="500" y="54" text-anchor="middle" class="t t-s t-m">servidor</text>
+  <line x1="500" y1="66" x2="500" y2="520" class="vida"/>
+  <rect x="615.0" y="14" width="150" height="52" rx="10" class="caja"/>
+  <text x="690" y="36" text-anchor="middle" class="t t-b">Base</text>
+  <text x="690" y="54" text-anchor="middle" class="t t-s t-m">de suscriptores</text>
+  <line x1="690" y1="66" x2="690" y2="520" class="vida"/>
+  <rect x="620" y="222" width="140" height="40" rx="6" class="c-fis"/>
+  <text x="690.0" y="239" text-anchor="middle" class="t t-s">fila de la base:</text>
+  <text x="690.0" y="254" text-anchor="middle" class="t t-s">más de 3 s</text>
+  <rect x="222" y="470" width="156" height="40" rx="6" class="c-fis"/>
+  <text x="300.0" y="487" text-anchor="middle" class="t t-s">nadie espera ya</text>
+  <text x="300.0" y="502" text-anchor="middle" class="t t-s">la respuesta del id 41</text>
+  <line x1="100" y1="112" x2="298" y2="115" class="ln s-enl" style="stroke-width:2.2" marker-end="url(#a131-enl)"/>
+  <text x="200.0" y="105" text-anchor="middle" class="t t-s">① pido sesión (DHCP)</text>
+  <line x1="300" y1="156" x2="498" y2="159" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a131-apl)"/>
+  <text x="400.0" y="149" text-anchor="middle" class="t t-s">② Access-Request · id 41</text>
+  <line x1="500" y1="200" x2="688" y2="203" class="ln " style="stroke-width:2.2" marker-end="url(#a131-gris)"/>
+  <text x="595.0" y="193" text-anchor="middle" class="t t-s">③ 3 consultas, a la fila</text>
+  <line x1="300" y1="262" x2="498" y2="265" class="ln s-apl ln-d" style="stroke-width:2.2" marker-end="url(#a131-apl)"/>
+  <text x="400.0" y="255" text-anchor="middle" class="t t-s">④ 3 s: repite el id 41</text>
+  <line x1="100" y1="310" x2="298" y2="313" class="ln s-enl" style="stroke-width:2.2" marker-end="url(#a131-enl)"/>
+  <text x="200.0" y="303" text-anchor="middle" class="t t-s">⑤ 4 s: pido sesión otra vez</text>
+  <line x1="300" y1="354" x2="498" y2="357" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a131-apl)"/>
+  <text x="400.0" y="347" text-anchor="middle" class="t t-s">⑤ Access-Request · id 42</text>
+  <line x1="690" y1="404" x2="502" y2="407" class="ln  ln-d" style="stroke-width:2.2" marker-end="url(#a131-gris)"/>
+  <text x="595.0" y="397" text-anchor="middle" class="t t-s">respuesta de la base, tarde</text>
+  <line x1="500" y1="448" x2="302" y2="451" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a131-apl)"/>
+  <text x="400.0" y="441" text-anchor="middle" class="t t-s">⑥ 7 s: Access-Accept · id 41</text>
+  <g class="t t-xs t-b">
+    <path d="M810 96v116" class="ln s-apl" style="stroke-width:3"/>
+    <text x="822" y="150.0" class="k-apl">PEDIDO</text>
+    <text x="822" y="164.0" class="t-m">1 pedido, 3 consultas</text>
+    <path d="M810 240v126" class="ln s-tra" style="stroke-width:3"/>
+    <text x="822" y="299.0" class="k-tra">REINTENTOS</text>
+    <text x="822" y="313.0" class="t-m">3 s: repite el BNG</text>
+    <text x="822" y="326.0" class="t-m">4 s: repite la casa</text>
+    <path d="M810 390v110" class="ln s-apl" style="stroke-width:3"/>
+    <text x="822" y="441.0" class="k-apl">RESPUESTA TARDÍA</text>
+    <text x="822" y="455.0" class="t-m">el BNG ya la dio</text>
+    <text x="822" y="468.0" class="t-m">por perdida</text>
+  </g>
+  <text x="400.0" y="548" text-anchor="middle" class="t t-s t-m">Un cliente generó tres pedidos y nueve consultas, y ninguno sirvió.</text>
+</svg></div><figcaption><b>La tormenta vista desde RADIUS.</b> Cuatro participantes: el equipo de la casa, <code>BNG-NORTE-1</code>, <code>radius-1</code> y la base de suscriptores; el tiempo corre hacia abajo. ① El equipo pide sesión y ② el BNG manda el Access-Request. ③ El servidor consulta la base tres veces (la línea, el plan y el estado), pero la base está saturada y tarda. ④ A los 3 segundos el BNG no tiene respuesta y repite el mismo pedido, que entra a la fila detrás de los demás. ⑤ A los 4 segundos el equipo de la casa se cansa y pide sesión de nuevo, con un pedido nuevo. ⑥ Cuando la respuesta del primer pedido llega, ya nadie la espera. A la derecha, la cuenta de la fase: un solo cliente generó tres pedidos y nueve consultas, y ninguno sirvió.</figcaption></figure><div class="prose"><p>La figura muestra la trampa que hace que una tormenta pueda no terminar: <b>cuando el servidor tarda más que la paciencia de quien pregunta, cada respuesta llega tarde y cada pedido se multiplica.</b> El servidor trabaja a tope y la cuenta de clientes conectados no sube.</p></div></section>
+<section><h2>Dimensionar: autenticaciones, contabilidad y consultas a la base</h2><div class="prose"><p><b>Dimensionar</b> (<i>dimensioning</i>) es calcular cuánta carga debe aguantar un sistema y elegir su tamaño. Para el servidor RADIUS de Fibra Ejemplo hay que contar tres cosas por segundo, en un día normal y en el peor minuto.</p><p><b>Autenticaciones por segundo.</b> En un día normal son muy pocas, porque una sesión de fibra dura días: unos cientos de casas que reinician su router a lo largo del día. Con unos cien mil clientes en toda la red, el servidor recibe del orden de unas pocas autenticaciones por segundo. En la tormenta de la zona norte, veinte mil equipos que entran en una ventana de unos cuarenta segundos son <b>unas 500 autenticaciones por segundo</b>, sin contar reintentos.</p><p><b>Contabilidad por segundo.</b> Este es el número que más sorprende a quien llega de otros sistemas, porque nunca descansa. Cada sesión manda un <b>aviso intermedio</b> (<i>Interim-Update</i>) cada <code>Acct-Interim-Interval</code> segundos, que en Fibra Ejemplo son 900 (quince minutos; el detalle está en el capítulo <a href="09-contabilidad-y-registros.html">Contabilidad y registros</a>). Cien mil sesiones ÷ 900 segundos son <b>unos 111 registros por segundo</b>, todo el día. En la tormenta se suman los registros de inicio de las sesiones nuevas: otros 500 por segundo, justo cuando las autenticaciones están en su pico.</p><p><b>Consultas a la base.</b> Una autenticación no es una consulta, son varias. El servidor del curso (<code>radius_servidor</code>) busca la línea para saber de quién es, lee el plan del cliente y su estado (activo, suspendido, en portal) y, si hace falta, la IP fija. Son tres consultas por pedido en el diseño simple. Cada registro de contabilidad es al menos una escritura. Así, el peor minuto pide a la base:</p><div class="tbl"><table><thead><tr><th>Qué llega</th><th>Por segundo</th><th>Consultas por cada uno</th><th>Consultas por segundo</th></tr></thead><tbody><tr><td>Autenticaciones de la tormenta</td><td>500</td><td>3 lecturas</td><td>1.500</td></tr><tr><td>Registros de inicio</td><td>500</td><td>1 escritura</td><td>500</td></tr><tr><td>Avisos intermedios de toda la red</td><td>111</td><td>1 escritura</td><td>111</td></tr><tr><td><b>Total</b></td><td></td><td></td><td><b>unas 2.100</b></td></tr></tbody></table></div><p>Una base de datos relacional modesta en un servidor común contesta miles de consultas simples por segundo, así que la cuenta parece holgada. No lo es, por dos motivos. El primero: estos números no incluyen reintentos, y la sección siguiente muestra que, si el servidor se atrasa, los reintentos pueden duplicar o triplicar la carga. El segundo: las escrituras de contabilidad compiten con las lecturas de autenticación por los mismos discos y los mismos bloqueos.</p></div><figure class="fig fig-comparacion" id="13-diagrama-2"><div class="lienzo"><svg viewBox="0 0 900 360" style="min-width:700px" role="img" aria-label="Comparación en escala logarítmica entre un día normal y el minuto en que vuelve la luz: autenticaciones por segundo, 3 frente a 500; registros de contabilidad por segundo, 111 frente a 611; consultas a la base por segundo, unas 120 frente a unas 2.100; con la capacidad de ejemplo de cada una marcada con una línea punteada">
+  <line x1="250.0" y1="40" x2="250.0" y2="300" class="vida"/><text x="250.0" y="320" text-anchor="middle" class="t t-s t-m">1</text>
+  <line x1="387.5" y1="40" x2="387.5" y2="300" class="vida"/><text x="387.5" y="320" text-anchor="middle" class="t t-s t-m">10</text>
+  <line x1="525.0" y1="40" x2="525.0" y2="300" class="vida"/><text x="525.0" y="320" text-anchor="middle" class="t t-s t-m">100</text>
+  <line x1="662.5" y1="40" x2="662.5" y2="300" class="vida"/><text x="662.5" y="320" text-anchor="middle" class="t t-s t-m">1.000</text>
+  <line x1="800.0" y1="40" x2="800.0" y2="300" class="vida"/><text x="800.0" y="320" text-anchor="middle" class="t t-s t-m">10.000</text>
+  <text x="525" y="345" text-anchor="middle" class="t t-s t-m">por segundo, en escala logarítmica (cada marca es diez veces la anterior)</text>
+  <text x="20" y="76" class="t t-b">Autenticaciones</text><text x="20" y="94" class="t t-s t-m">por segundo</text>
+  <rect x="250" y="60" width="65.6" height="20" rx="3" class="caja"/><text x="323.6" y="75" class="t t-s t-mono">3 · día normal</text>
+  <rect x="250" y="86" width="371.1" height="20" rx="3" class="c-apl"/><text x="613.1" y="101" text-anchor="end" class="t t-s t-mono t-b">500 · el peor minuto</text>
+  <line x1="632.0" y1="52" x2="632.0" y2="114" class="ln" style="stroke-width:2;stroke-dasharray:5 4"/><text x="638.0" y="118" class="t t-s t-m">cap. de ejemplo: 600/s</text>
+  <text x="20" y="161" class="t t-b">Contabilidad</text><text x="20" y="179" class="t t-s t-m">registros por segundo</text>
+  <rect x="250" y="145" width="281.2" height="20" rx="3" class="caja"/><text x="539.2" y="160" class="t t-s t-mono">111 · día normal</text>
+  <rect x="250" y="171" width="383.1" height="20" rx="3" class="c-apl"/><text x="625.1" y="186" text-anchor="end" class="t t-s t-mono t-b">611 · el peor minuto</text>
+  <line x1="703.9" y1="137" x2="703.9" y2="199" class="ln" style="stroke-width:2;stroke-dasharray:5 4"/><text x="709.9" y="203" class="t t-s t-m">cap. de ejemplo: 2.000/s</text>
+  <text x="20" y="246" class="t t-b">Consultas a la base</text><text x="20" y="264" class="t t-s t-m">por segundo</text>
+  <rect x="250" y="230" width="285.9" height="20" rx="3" class="caja"/><text x="543.9" y="245" class="t t-s t-mono">120 · día normal</text>
+  <rect x="250" y="256" width="456.8" height="20" rx="3" class="c-apl"/><text x="698.8" y="271" text-anchor="end" class="t t-s t-mono t-b">2.100 · el peor minuto</text>
+  <line x1="717.2" y1="222" x2="717.2" y2="284" class="ln" style="stroke-width:2;stroke-dasharray:5 4"/><text x="723.2" y="288" class="t t-s t-m">cap. de ejemplo: 2.500/s</text>
+  <text x="20" y="24" class="t t-s t-m">Fibra Ejemplo: unas 100.000 sesiones; vuelve la luz en 20.000 casas de la zona norte. Números de ejemplo.</text>
+</svg></div><figcaption><b>Un día normal frente al peor minuto.</b> Tres pares de barras, en escala logarítmica, con la carga de un día normal (gris) y la del minuto en que vuelve la luz en la zona norte (color): autenticaciones por segundo (unas 3 frente a 500), registros de contabilidad por segundo (111 frente a 611) y consultas a la base por segundo (unas 120 frente a unas 2.100). La línea punteada de cada fila es la capacidad de ejemplo de un servidor: las autenticaciones y la contabilidad caben, pero la base queda justa aun sin reintentos. Números de ejemplo.</figcaption></figure><div class="prose"><p>La regla de dimensionamiento que sale de esta cuenta es la misma del BNG: <b>no se dimensiona para el promedio, sino para el minuto en que vuelve la luz</b>, y se dimensiona para que un solo servidor aguante toda la carga, porque el otro puede estar caído justo esa noche.</p><p>Falta un número: la <b>latencia</b> (<i>latency</i>), cuánto tarda el servidor en contestar. Se mide con <b>percentiles</b> (<i>percentiles</i>): el <b>p95</b> es el tiempo por debajo del cual contestan 95 de cada 100 pedidos. En un día normal ronda unos pocos milisegundos; lo que no debe pasar nunca, ni en la tormenta, es el <b>tiempo de espera</b> (<i>timeout</i>) del BNG: 3 segundos.</p></div></section>
+<section><h2>El cuello de botella es la base: conexiones reutilizadas, réplicas y caché</h2><div class="prose"><p>Cuando un servidor RADIUS se pone lento, casi nunca es por el protocolo: armar y firmar un paquete cuesta microsegundos. Lo que cuesta milisegundos es ir a la base, y lo que cuesta segundos es hacer fila para ir. Hay tres herramientas para cuidar ese recurso.</p><h3>Conexiones reutilizadas</h3><p>Abrir una conexión a una base de datos cuesta caro, y un servidor que abre una por cada pedido gasta en eso más tiempo que en la consulta misma. La solución es un <b>grupo de conexiones</b> (<i>connection pool</i>): el servidor abre al arrancar unas pocas conexiones, por ejemplo veinte, y cada pedido toma una prestada y la devuelve al terminar.</p><p>El tamaño del grupo también es un límite útil. Si llegan quinientos pedidos a la vez y hay veinte conexiones, solo veinte consultas llegan a la base al mismo tiempo; los demás esperan su turno en el servidor RADIUS. Parece peor, pero es mejor: una base con veinte consultas a la vez contesta rápido, y una base con quinientas se ahoga en bloqueos y no contesta ninguna. FreeRADIUS, el servidor de código abierto que el capítulo <a href="06-freeradius-por-dentro.html">FreeRADIUS por dentro</a> usa como ejemplo, configura este grupo en su módulo SQL con un número inicial y uno máximo de conexiones.</p><h3>Réplicas de lectura</h3><p>La autenticación solo lee; la contabilidad y el servicio de órdenes escriben. Eso permite separar el trabajo: una base <b>principal</b> (<i>primary</i>) recibe todas las escrituras y las copia a una o más <b>réplicas de lectura</b> (<i>read replicas</i>), que contestan las consultas de autenticación. Así, la avalancha de registros de inicio no frena las lecturas, y si hace falta más capacidad de lectura se agrega otra réplica.</p><p>El precio es la <b>demora de réplica</b> (<i>replication lag</i>): una réplica va unos milisegundos, o a veces segundos, por detrás de la principal. Si el servicio de órdenes acaba de cortar a Marcos Ibáñez y la réplica todavía no se enteró, un pedido de sesión de Marcos en ese segundo podría leer el estado viejo. Por eso el orden de los pasos del capítulo <a href="08-el-servicio-de-ordenes.html">El servicio de órdenes</a> importa: primero se escribe la base, después se manda el CoA, y para entonces la réplica normalmente ya tiene el dato. Para los casos que no admiten esa demora, el servidor puede leer de la principal.</p><h3>Caché</h3><p>La herramienta más poderosa es no ir a la base. Una <b>caché</b> (<i>cache</i>) es una copia en memoria de lo que se consultó hace poco, con un <b>tiempo de vida</b> (<i>TTL</i>, <i>Time To Live</i>) después del cual se descarta. La parte que menos cambia es la que más se repite: los planes. <code>PLAN-200</code> y <code>PLAN-500</code> tienen los mismos atributos para todos sus clientes y cambian unas pocas veces al año. Guardarlos en memoria con un tiempo de vida de un minuto elimina una de las tres consultas de cada autenticación.</p><p>Lo que identifica a cada cliente, en cambio, pide más cuidado. Guardar «la línea <code>OLT-NORTE-1 xpon 0/5/3:1</code> es de Elena Paredes, activa, <code>PLAN-500</code>» durante una hora haría que un corte tardara una hora en tener efecto en una sesión nueva. Hay dos salidas. La primera, tiempos de vida cortos, de segundos, que en la tormenta igual ayudan porque los reintentos de un mismo equipo llegan muy juntos. La segunda, más precisa: <b>invalidar</b> (<i>invalidate</i>) la entrada cuando cambia. El servicio de órdenes, al cortar a Marcos, borra su entrada de la caché en el mismo paso en que escribe la base. Con eso, la caché puede durar mucho y nunca miente.</p></div><figure class="fig fig-arquitectura" id="13-diagrama-3"><div class="lienzo"><svg viewBox="0 0 960 470" style="min-width:760px" role="img" aria-label="Arquitectura del lado del software preparada para la tormenta: BNG-NORTE-1 y BNG-NORTE-2 preguntan a radius-1 y radius-2, cada uno con su caché y su grupo de conexiones; las autenticaciones leen de dos réplicas de lectura; la base principal recibe las escrituras del servicio de órdenes y las copia a las réplicas; la contabilidad va de los servidores a una cola y de ahí, por lotes, a la base de contabilidad">
+  <defs>
+    <marker id="a133-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+    <marker id="a133-gris" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" class="fl-muted"/></marker>
+  </defs>
+  <rect x="16" y="40" width="200" height="270" rx="12" class="d-oper"/>
+  <text x="28" y="60" class="t t-xs t-b k-oper">RED DEL OPERADOR</text>
+  <rect x="250" y="40" width="696" height="404" rx="12" class="d-sis"/>
+  <text x="262" y="60" class="t t-xs t-b k-sis">CENTRO DE DATOS</text>
+
+  <rect x="36" y="90" width="160" height="56" rx="10" class="caja"/>
+  <text x="116" y="114" text-anchor="middle" class="t t-b">BNG-NORTE-1</text><text x="116" y="132" text-anchor="middle" class="t t-s t-m">cliente RADIUS</text>
+  <rect x="36" y="200" width="160" height="56" rx="10" class="caja"/>
+  <text x="116" y="224" text-anchor="middle" class="t t-b">BNG-NORTE-2</text><text x="116" y="242" text-anchor="middle" class="t t-s t-m">cliente RADIUS</text>
+
+  <rect x="300" y="76" width="200" height="86" rx="10" class="c-apl"/>
+  <text x="400" y="100" text-anchor="middle" class="t t-b">radius-1</text>
+  <text x="400" y="120" text-anchor="middle" class="t t-s">caché de planes y clientes</text>
+  <text x="400" y="138" text-anchor="middle" class="t t-s">grupo de 20 conexiones</text>
+  <rect x="300" y="186" width="200" height="86" rx="10" class="c-apl"/>
+  <text x="400" y="210" text-anchor="middle" class="t t-b">radius-2</text>
+  <text x="400" y="230" text-anchor="middle" class="t t-s">caché de planes y clientes</text>
+  <text x="400" y="248" text-anchor="middle" class="t t-s">grupo de 20 conexiones</text>
+
+  <line x1="196" y1="112" x2="296" y2="112" class="ln s-apl" style="stroke-width:3" marker-end="url(#a133-apl)"/>
+  <line x1="196" y1="228" x2="296" y2="228" class="ln s-apl" style="stroke-width:3" marker-end="url(#a133-apl)"/>
+  <line x1="196" y1="124" x2="296" y2="212" class="ln s-apl ln-d" style="stroke-width:1.6" marker-end="url(#a133-apl)"/>
+  <line x1="196" y1="216" x2="296" y2="140" class="ln s-apl ln-d" style="stroke-width:1.6" marker-end="url(#a133-apl)"/>
+  <text x="246" y="176" text-anchor="middle" class="t t-s t-m">respaldo</text>
+
+  <rect x="640" y="76" width="160" height="50" rx="8" class="caja"/>
+  <text x="720" y="98" text-anchor="middle" class="t t-b">Base principal</text><text x="720" y="115" text-anchor="middle" class="t t-s t-m">recibe las escrituras</text>
+  <rect x="640" y="168" width="160" height="40" rx="8" class="caja"/><text x="720" y="193" text-anchor="middle" class="t t-b">Réplica de lectura 1</text>
+  <rect x="640" y="228" width="160" height="40" rx="8" class="caja"/><text x="720" y="253" text-anchor="middle" class="t t-b">Réplica de lectura 2</text>
+  <path d="M800 101 h28 v87 h-24" class="ln ln-d" marker-end="url(#a133-gris)"/>
+  <path d="M828 188 v60 h-24" class="ln ln-d" marker-end="url(#a133-gris)"/>
+  <text x="836" y="180" class="t t-s t-m">copia</text>
+
+  <line x1="500" y1="130" x2="636" y2="184" class="ln s-apl" style="stroke-width:3" marker-end="url(#a133-apl)"/>
+  <line x1="500" y1="236" x2="636" y2="246" class="ln s-apl" style="stroke-width:3" marker-end="url(#a133-apl)"/>
+  <text x="560" y="140" text-anchor="middle" class="t t-s">lecturas</text>
+
+  <rect x="844" y="76" width="92" height="50" rx="8" class="caja"/>
+  <text x="890" y="98" text-anchor="middle" class="t t-s t-b">Servicio</text><text x="890" y="114" text-anchor="middle" class="t t-s t-b">de órdenes</text>
+  <line x1="844" y1="92" x2="804" y2="92" class="ln" style="stroke-width:2" marker-end="url(#a133-gris)"/>
+
+  <rect x="300" y="350" width="200" height="56" rx="10" class="caja"/>
+  <text x="400" y="374" text-anchor="middle" class="t t-b">Cola de contabilidad</text><text x="400" y="392" text-anchor="middle" class="t t-s t-m">duradera, en disco</text>
+  <rect x="540" y="350" width="170" height="56" rx="10" class="caja"/>
+  <text x="625" y="374" text-anchor="middle" class="t t-b">Escritor por lotes</text><text x="625" y="392" text-anchor="middle" class="t t-s t-m">500 registros por vez</text>
+  <rect x="750" y="350" width="180" height="56" rx="10" class="caja"/>
+  <text x="840" y="374" text-anchor="middle" class="t t-b">Base de contabilidad</text><text x="840" y="392" text-anchor="middle" class="t t-s t-m">y sesiones vivas</text>
+  <path d="M340 272 v74" class="ln ln-d" marker-end="url(#a133-gris)"/>
+  <path d="M460 272 v74" class="ln ln-d" marker-end="url(#a133-gris)"/>
+  <text x="400" y="316" text-anchor="middle" class="t t-s t-m">contabilidad</text>
+  <line x1="500" y1="378" x2="536" y2="378" class="ln ln-d" marker-end="url(#a133-gris)"/>
+  <line x1="710" y1="378" x2="746" y2="378" class="ln ln-d" marker-end="url(#a133-gris)"/>
+
+  <line x1="36" y1="352" x2="76" y2="352" class="ln s-apl" style="stroke-width:3"/><text x="84" y="356" class="t t-s">autenticación: milisegundos</text>
+  <line x1="36" y1="380" x2="76" y2="380" class="ln ln-d"/><text x="84" y="384" class="t t-s">contabilidad: puede esperar</text>
+  <text x="480" y="462" text-anchor="middle" class="t t-s t-m">Cada servidor aguanta solo toda la carga: el otro puede estar caído justo esa noche.</text>
+</svg></div><figcaption><b>El lado del software, preparado para la tormenta.</b> A la izquierda, <code>BNG-NORTE-1</code> y <code>BNG-NORTE-2</code>; en el medio, <code>radius-1</code> y <code>radius-2</code>, cada uno con su caché de planes y clientes y su grupo de conexiones. A la derecha, la base: la principal recibe las escrituras del servicio de órdenes y las copia a dos réplicas de lectura, que contestan las autenticaciones. Abajo, el camino de la contabilidad: los dos servidores escriben cada registro en una cola, y un proceso aparte lo guarda en la base de contabilidad por lotes. Las flechas gruesas son el camino de la autenticación, que tiene que contestar en milisegundos; las punteadas, el de la contabilidad, que puede esperar.</figcaption></figure></section>
+<section><h2>Reintentos que empeoran la tormenta, y los límites que la frenan</h2><div class="prose"><p>Ahora el mecanismo que convierte un servidor lento en un servidor caído. En una tormenta hay <b>tres</b> relojes que disparan reintentos, y se suman.</p><ol class="steps"><li><span><b>El del BNG hacia RADIUS.</b> El BNG espera la respuesta 3 segundos. Si no llega, repite el mismo pedido, con el mismo identificador. RADIUS viaja sobre <b>UDP</b> (<i>User Datagram Protocol</i>, protocolo de datagramas de usuario), que no confirma la entrega, así que el reintento es la única forma de recuperar un paquete perdido.</span></li><li><span><b>El del equipo de la casa hacia el BNG.</b> Con IPoE, el equipo repite su pedido DHCP a los 4 segundos, luego a los 8, a los 16, y así; con PPPoE, repite su aviso de descubrimiento. Cada repetición que llega al BNG es un pedido nuevo, con otro identificador, y se convierte en otro Access-Request.</span></li><li><span><b>El del propio servidor hacia la base.</b> Si el código reintenta una consulta que tardó, suma carga justo a la base saturada.</span></li></ol><p>Si el servidor contesta en milisegundos, ningún reloj se dispara; si tarda más de 3 segundos, todos. Un cliente puede generar, en diez segundos, cuatro o cinco pedidos, y el servidor contesta los primeros cuando ya nadie los espera. Ese trabajo inútil le roba tiempo a los pedidos que todavía sirven, la fila crece y la respuesta tarda más. Es el <b>colapso por congestión</b> (<i>congestion collapse</i>) que el curso «BNG» describe para el BNG, ahora en el servidor.</p><h3>Las defensas del servidor</h3><p>Contra el reintento del BNG, la defensa es la del capítulo <a href="03-radius-en-bytes.html">Un servidor RADIUS para el BNG</a>: <b>detectar el pedido repetido</b> (mismo BNG, mismo identificador, mismo contenido) y no procesarlo dos veces. Si la respuesta ya está lista, se devuelve la misma; si el original sigue en proceso, el duplicado se descarta sin hacer nada. La detección de duplicados no es un adorno: en una tormenta, puede ser la mitad de la carga.</p><p>Contra la fila que crece, la defensa es <b>descartar lo viejo</b> (<i>load shedding</i>, desprenderse de carga). Un pedido que lleva más de 3 segundos en la fila ya no le sirve a nadie, porque el BNG lo dio por perdido. Procesarlo es trabajo tirado. El servidor mira la hora de llegada de cada pedido al sacarlo de la fila y, si es demasiado viejo, lo descarta sin consultar la base. Además pone un tope a la fila: si ya hay más pedidos de los que puede contestar en 3 segundos, los nuevos se descartan al llegar. Descartar sin contestar parece cruel, pero el BNG reintenta y el reintento encuentra una fila corta.</p></div><div class="ml"><b>En la práctica</b><p>FreeRADIUS trae estas defensas en su configuración: el tamaño máximo de la fila de pedidos, el tiempo máximo que un pedido puede estar en proceso y la ventana en que recuerda las respuestas para contestar igual a un pedido repetido. Un servidor propio en Python, como el del curso, tiene que programarlas. Lo que no conviene es contestar un <b>Access-Reject</b> (rechazo) cuando el servidor está saturado: el rechazo es definitivo, y algunos equipos esperan mucho antes de volver a intentar. Un pedido descartado se reintenta en segundos; un cliente rechazado puede quedar afuera media hora.</p></div><div class="prose"><h3>Las defensas de afuera</h3><p>Del lado del BNG está el límite de tasa de su plano de control, que el curso «BNG» explica: el BNG acepta solo los pedidos que puede atender a tiempo. Para el servidor RADIUS es un regalo, porque le llega un caudal acotado en lugar de una ola. Por eso el límite de los BNG se fija mirando también la capacidad de RADIUS: si <code>radius-1</code> aguanta 600 autenticaciones por segundo con la base sana, la suma de lo que dejan pasar todos los BNG que le preguntan no debería superarla.</p><p>La otra defensa es el <b>retraso aleatorio</b> (<i>jitter</i>): que cada equipo espere un tiempo al azar antes de su primer pedido, o entre reintentos. Veinte mil equipos que esperan entre 0 y 60 segundos al azar convierten una ola de 40 segundos en una de 100, y el pico baja de unos 500 a unos 330 pedidos por segundo. Algunos equipos de casa lo traen y algunos BNG lo aplican al demorar sus respuestas; el código del servidor no lo controla, pero quien dimensiona tiene que saber si existe.</p></div><div class="lab" id="13-lab-1"><div class="lab-title"><span class="tag">Laboratorio</span><h3>La avalancha</h3></div><p class="hint">Vuelve la luz en 20 000 casas. Mira, segundo a segundo, los pedidos que llegan a RADIUS (con sus reintentos), los que se contestan a tiempo y el porcentaje de casas que ya navega. Empieza sin defensas y agrega una por vez: caché, límites (tasa en los BNG y descarte de lo viejo en el servidor), retraso aleatorio y contabilidad en su propia cola. Después mueve la capacidad de la base y busca la combinación más barata que conecta a todos en menos de dos minutos.</p><style>
+[id="13-lab-1"] .a13a-op{display:flex;flex-wrap:wrap;gap:6px 14px;margin:.4rem 0}
+[id="13-lab-1"] .a13a-op label{display:flex;gap:6px;align-items:center;font:600 .85rem var(--f-display);color:var(--ink);cursor:pointer}
+[id="13-lab-1"] svg{min-width:520px;width:100%;height:auto;display:block;background:var(--card);border-radius:8px;font-family:var(--f-display)}
+[id="13-lab-1"] svg .eje{stroke:var(--line);stroke-width:1}
+[id="13-lab-1"] svg .rej{stroke:var(--grid);stroke-width:1}
+[id="13-lab-1"] svg .tx{fill:var(--muted);font-size:12px}
+[id="13-lab-1"] svg .llegan{fill:none;stroke:var(--warm);stroke-width:2}
+[id="13-lab-1"] svg .utiles{fill:none;stroke:var(--good);stroke-width:2}
+[id="13-lab-1"] svg .conec{fill:none;stroke:var(--accent);stroke-width:3}
+[id="13-lab-1"] svg .cap{stroke:var(--muted);stroke-width:1.5;stroke-dasharray:5 4;fill:none}
+[id="13-lab-1"] svg .m95{stroke:var(--accent);stroke-width:1;stroke-dasharray:3 3}
+[id="13-lab-1"] .a13a-ley{display:flex;flex-wrap:wrap;gap:4px 16px;font:.82rem var(--f-display);color:var(--muted);margin:.3rem 0}
+[id="13-lab-1"] .a13a-ley i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:5px}
+</style>
+<div class="a13a-op" role="group" aria-label="Defensas">
+  <label><input type="checkbox" id="a13a-cache"> Caché de planes y clientes</label>
+  <label><input type="checkbox" id="a13a-lim"> Límites (tasa en los BNG y descarte de lo viejo)</label>
+  <label><input type="checkbox" id="a13a-acct"> Contabilidad en su propia cola</label>
+</div>
+<div class="ctls">
+  <label class="ctl">Retraso aleatorio de los equipos <output id="a13a-jv">0 s</output><input type="range" id="a13a-j" min="0" max="120" step="10" value="0" aria-label="Retraso aleatorio máximo de los equipos en segundos"></label>
+  <label class="ctl">Capacidad de la base <output id="a13a-dv">1.200 consultas/s</output><input type="range" id="a13a-d" min="400" max="4000" step="100" value="1200" aria-label="Capacidad de la base de datos en consultas por segundo"></label>
+</div>
+<div class="a13a-ley" aria-hidden="true"><span><i style="background:var(--warm)"></i>pedidos que llegan a RADIUS por segundo</span><span><i style="background:var(--good)"></i>contestados a tiempo por segundo</span><span><i style="background:var(--accent)"></i>% de casas que navegan</span><span><i style="border-top:2px dashed var(--muted)"></i>capacidad del servidor</span></div>
+<div class="lab-desliza" style="overflow-x:auto"><svg id="a13a-g" viewBox="0 0 640 270" role="img" aria-label="Pedidos por segundo que llegan al servidor RADIUS, pedidos contestados a tiempo y porcentaje de casas conectadas en los diez minutos posteriores al regreso de la luz"></svg></div>
+<div class="readout texto" id="a13a-out" aria-live="polite"></div>
+<p class="hint">Modelo simplificado con números de ejemplo: los equipos tardan entre 60 y 100 s en encender y quedar en línea; cada autenticación cuesta 3 consultas a la base (0,6 con caché), cada registro de contabilidad en la misma fila cuesta 1, el servidor no pasa de 2.000 pedidos por segundo, el BNG espera 3 s y repite una vez, y los equipos reintentan a los 4, 8, 16, 32 y 64 s. Con límites, los BNG dejan pasar 600 pedidos por segundo en total y el servidor descarta los que esperarían más de 3 s.</p></div><div class="practica"><div class="practica-title"><span class="tag">En la terminal</span><h3>Provoca una tormenta contra tu servidor del curso</h3></div><p>Vas a levantar en tu computadora el servidor RADIUS del código de ejemplo y lanzarle la prueba de carga del proyecto: primero por escalones, después como una tormenta de las casas de Las Acacias, con y sin retraso aleatorio, y por último con una base lenta. Todo corre en <code>127.0.0.1</code>; ningún paquete sale de tu computadora. Necesitas el proyecto <code>politicas-bng-ejemplo</code> instalado con su entorno virtual, como en la práctica del capítulo <a href="02-el-recorrido-de-una-orden.html">El recorrido de una orden</a>. Usa una terminal para el servidor y otra para la carga.</p><div class="cmds"><div class="cmd-tabs" role="tablist" aria-label="Sistema operativo"><button type="button" role="tab" data-so="win">Windows</button><button type="button" role="tab" data-so="mac linux">macOS y Linux</button></div><div class="cmd-panel" role="tabpanel" data-so="win"><p class="cmd-nota">Windows (PowerShell)</p><div class="cmd-l"><code>cd politicas-bng-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>.venv\Scripts\Activate.ps1</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor init</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor --auth 1812 --acct 1813</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient status</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.cargar --rps 50,200,500,1000 --duracion 5</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.cargar --tormenta 512</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.cargar --tormenta 512 --dispersion 5</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor --auth 1812 --acct 1813 --demora-base 0.01</code><button type="button" class="copiar">Copiar</button></div></div><div class="cmd-panel" role="tabpanel" data-so="mac linux"><div class="cmd-l"><code>cd politicas-bng-ejemplo</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>source .venv/bin/activate</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor init</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor --auth 1812 --acct 1813</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.radclient status</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.cargar --rps 50,200,500,1000 --duracion 5</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.cargar --tormenta 512</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m herramientas.cargar --tormenta 512 --dispersion 5</code><button type="button" class="copiar">Copiar</button></div><div class="cmd-l"><code>python -m radius_servidor --auth 1812 --acct 1813 --demora-base 0.01</code><button type="button" class="copiar">Copiar</button></div></div></div><ol class="steps"><li><span>Deja el servidor corriendo en la primera terminal. En la segunda, manda un Status-Server con el <code>radclient</code> del proyecto: el servidor contesta con un Access-Accept firmado que dice «radius-1 vivo», como pide la <a href="https://www.rfc-editor.org/rfc/rfc5997" target="_blank" rel="noopener">RFC 5997</a> de más abajo.</span></li><li><span>Corre la carga por escalones y anota, para cada uno, los pedidos contestados, los perdidos y la latencia p50 y p95 que resume la herramienta.</span></li><li><span>Corre la tormenta: 512 pedidos de sesión a la vez, uno por casa del barrio (la herramienta repite las líneas de las 202 casas con servicio). Después repítela repartida en 5 segundos (<code>--dispersion 5</code>), que es el retraso aleatorio de esta sección, y compara.</span></li><li><span>Detén el servidor con Ctrl+C y levántalo con el último comando, que simula una base que tarda 10 milisegundos en cada consulta. Repite la tormenta sin dispersión.</span></li></ol><p><b>Qué observar:</b> con los escalones bajos, la latencia p95 queda en pocos milisegundos; en algún escalón sube de golpe y aparecen pedidos sin respuesta: ese es el punto en que tu computadora, con SQLite y un solo proceso, deja de dar abasto. La tormenta repartida en 5 segundos tiene menos pedidos perdidos y menos latencia que la de golpe, aunque son las mismas casas. Con la base lenta, el cuello de botella de este capítulo se ve solo: el protocolo es el mismo y lo único que cambió es lo que tarda la base. Los números exactos dependen de tu máquina; lo que importa es la forma. El capítulo <a href="15-probar-sin-clientes.html">Probar sin clientes reales</a> vuelve sobre esta prueba para encontrar el codo con cuidado.</p></div></section>
+<section><h2>Varios servidores: balanceo, proxy y Status-Server</h2><div class="prose"><p>Un solo servidor RADIUS es un <b>punto único de falla</b> (<i>single point of failure</i>): si se cae, ningún cliente nuevo entra en toda la red. Fibra Ejemplo tiene dos, <code>radius-1</code> y <code>radius-2</code>, con la misma base detrás. La pregunta de diseño es cómo se reparten los pedidos entre ellos.</p><p><b>Principal y respaldo, en el BNG.</b> Es la forma más común, y la cuenta el curso «BNG»: el BNG pregunta a <code>radius-1</code>; si no contesta en 3 segundos, repite una vez; si sigue sin contestar, lo marca como caído un minuto y pregunta a <code>radius-2</code>. Es simple, pero <code>radius-2</code> pasa el año ocioso y nadie sabe si aguanta la carga hasta la noche en que la recibe toda.</p><p><b>Reparto entre BNG.</b> Una mejora sin costo: la mitad de los BNG tiene <code>radius-1</code> como principal y la otra mitad, <code>radius-2</code>. Los dos servidores trabajan todos los días, cada uno con la mitad de la carga, y cada uno es el respaldo del otro. Es la misma idea del reparto activo y activo de los BNG.</p><p><b>Un balanceador o un proxy en el medio.</b> Un <b>balanceador de carga</b> (<i>load balancer</i>) recibe los pedidos de todos los BNG en una sola dirección y los reparte entre varios servidores; los reintentos de un pedido tienen que llegar al mismo servidor que el original, o la detección de duplicados no funciona. Un <b>proxy RADIUS</b> (<i>RADIUS proxy</i>) hace lo mismo entendiendo el protocolo, y FreeRADIUS puede serlo. Agregar un tercer servidor ya no obliga a reconfigurar cada BNG, pero lo que está en el medio también puede fallar y hay que duplicarlo.</p><h3>Saber si el otro está vivo: Status-Server</h3><p>Las tres formas tienen el mismo problema de fondo: ¿cómo sabe quien pregunta que un servidor está caído? Sin ayuda, solo lo descubre cuando un pedido real no tiene respuesta. Eso tiene tres costos:</p><ul><li><b>Los pedidos de la detección se pierden.</b> Durante los 6 segundos que el BNG espera y repite, cada cliente que pide sesión queda esperando.</li><li><b>Volver a probar cuesta clientes.</b> Pasado el minuto en que lo marcó como caído, el BNG vuelve a mandarle pedidos reales a <code>radius-1</code>. Si sigue caído, otros 6 segundos de pedidos perdidos, y así cada minuto.</li><li><b>De madrugada nadie se entera.</b> Si no hay pedidos, nadie sabe que <code>radius-1</code> está caído hasta que el primer cliente lo sufre.</li></ul><p>La solución es preguntar «¿estás vivo?» con un paquete que no sea un pedido de un cliente. Es el <b>Status-Server</b> (código 12 de RADIUS), cuyas prácticas fija la <b><a href="https://www.rfc-editor.org/rfc/rfc5997" target="_blank" rel="noopener">RFC 5997</a></b>. Quien pregunta (el BNG, un proxy o un balanceador) manda un Status-Server cada pocos segundos a cada servidor; el servidor, si está vivo, contesta con un <b>Access-Accept</b> (en el puerto de autenticación, 1812) o con un <b>Accounting-Response</b> (en el de contabilidad, 1813). El paquete lleva el atributo <code>Message-Authenticator</code>, una firma que el capítulo <a href="14-seguridad.html">Seguridad</a> explica, para que nadie pueda falsificarlo. Y un servidor nunca reenvía un Status-Server: la respuesta habla de él, no de alguien detrás.</p><p>La RFC desaconseja la alternativa que muchos usaban: un <b>usuario de prueba</b> con el que se manda un Access-Request para ver si el servidor contesta. Ensucia la base, sus rechazos se confunden con los reales y es una cuenta que funciona.</p></div><figure class="fig fig-flujo" id="13-diagrama-4"><div class="lienzo"><svg viewBox="0 0 960 560" style="min-width:760px" role="img" aria-label="Flujo de Status-Server: el BNG manda cada 6 segundos un Status-Server a radius-1 y a radius-2 y ambos contestan Access-Accept; radius-1 se cae y dos Status-Server quedan sin respuesta; el BNG lo marca caído y manda los pedidos de los clientes a radius-2; sigue mandando Status-Server a radius-1 y, cuando contesta, le devuelve su parte de la carga">
+  <defs>
+    <marker id="a134-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+    <marker id="a134-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-tra)"/></marker>
+    <marker id="a134-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-red)"/></marker>
+    <marker id="a134-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-enl)"/></marker>
+    <marker id="a134-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-fis)"/></marker>
+    <marker id="a134-gris" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" class="fl-muted"/></marker>
+  </defs>
+  <rect x="75.0" y="14" width="170" height="52" rx="10" class="caja"/>
+  <text x="160" y="36" text-anchor="middle" class="t t-b">BNG-NORTE-1</text>
+  <text x="160" y="54" text-anchor="middle" class="t t-s t-m">cliente RADIUS</text>
+  <line x1="160" y1="66" x2="160" y2="520" class="vida"/>
+  <rect x="355.0" y="14" width="170" height="52" rx="10" class="c-apl"/>
+  <text x="440" y="36" text-anchor="middle" class="t t-b">radius-1</text>
+  <text x="440" y="54" text-anchor="middle" class="t t-s t-m">servidor</text>
+  <line x1="440" y1="66" x2="440" y2="520" class="vida"/>
+  <rect x="595.0" y="14" width="170" height="52" rx="10" class="c-apl"/>
+  <text x="680" y="36" text-anchor="middle" class="t t-b">radius-2</text>
+  <text x="680" y="54" text-anchor="middle" class="t t-s t-m">servidor</text>
+  <line x1="680" y1="66" x2="680" y2="520" class="vida"/>
+  <rect x="380" y="192" width="120" height="24" rx="6" class="c-fis"/>
+  <text x="440.0" y="209" text-anchor="middle" class="t t-s">radius-1 cae</text>
+  <rect x="70" y="300" width="180" height="24" rx="6" class="c-fis"/>
+  <text x="160.0" y="317" text-anchor="middle" class="t t-s">④ marca caído a radius-1</text>
+  <line x1="160" y1="108" x2="438" y2="111" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a134-apl)"/>
+  <text x="180" y="101" text-anchor="start" class="t t-s">① Status-Server</text>
+  <line x1="160" y1="126" x2="678" y2="129" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a134-apl)"/>
+  <text x="520" y="119" text-anchor="start" class="t t-s">① Status-Server</text>
+  <line x1="440" y1="150" x2="162" y2="153" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a134-apl)"/>
+  <text x="300" y="143" text-anchor="middle" class="t t-s">② Access-Accept</text>
+  <line x1="680" y1="168" x2="162" y2="171" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a134-apl)"/>
+  <text x="560" y="161" text-anchor="middle" class="t t-s">② Access-Accept</text>
+  <line x1="160" y1="236" x2="438" y2="239" class="ln s-apl ln-d" style="stroke-width:2.2" marker-end="url(#a134-apl)"/>
+  <text x="180" y="229" text-anchor="start" class="t t-s">③ Status-Server · sin respuesta</text>
+  <line x1="160" y1="282" x2="438" y2="285" class="ln s-apl ln-d" style="stroke-width:2.2" marker-end="url(#a134-apl)"/>
+  <text x="180" y="275" text-anchor="start" class="t t-s">③ 6 s después · sin respuesta</text>
+  <line x1="160" y1="344" x2="678" y2="347" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a134-apl)"/>
+  <text x="420" y="337" text-anchor="start" class="t t-s">⑤ Access-Request de los clientes</text>
+  <line x1="680" y1="368" x2="162" y2="371" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a134-apl)"/>
+  <text x="560" y="361" text-anchor="middle" class="t t-s">⑤ Access-Accept</text>
+  <line x1="160" y1="420" x2="438" y2="423" class="ln s-apl ln-d" style="stroke-width:2.2" marker-end="url(#a134-apl)"/>
+  <text x="180" y="413" text-anchor="start" class="t t-s">⑥ Status-Server, nunca un cliente</text>
+  <line x1="160" y1="466" x2="438" y2="469" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a134-apl)"/>
+  <text x="180" y="459" text-anchor="start" class="t t-s">⑦ Status-Server</text>
+  <line x1="440" y1="490" x2="162" y2="493" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a134-apl)"/>
+  <text x="300" y="483" text-anchor="middle" class="t t-s">⑦ Access-Accept: volvió</text>
+  <g class="t t-xs t-b">
+    <path d="M810 96v84" class="ln s-apl" style="stroke-width:3"/>
+    <text x="822" y="134.0" class="k-apl">VIGILANCIA</text>
+    <text x="822" y="148.0" class="t-m">cada 6 s, a cada</text>
+    <text x="822" y="161.0" class="t-m">servidor</text>
+    <path d="M810 222v96" class="ln s-tra" style="stroke-width:3"/>
+    <text x="822" y="266.0" class="k-tra">DETECCIÓN</text>
+    <text x="822" y="280.0" class="t-m">2 sin respuesta</text>
+    <text x="822" y="293.0" class="t-m">≈ 9 a 15 s</text>
+    <path d="M810 330v106" class="ln s-apl" style="stroke-width:3"/>
+    <text x="822" y="379.0" class="k-apl">RESPALDO</text>
+    <text x="822" y="393.0" class="t-m">los clientes van a</text>
+    <text x="822" y="406.0" class="t-m">radius-2 sin esperar</text>
+    <path d="M810 452v52" class="ln s-apl" style="stroke-width:3"/>
+    <text x="822" y="474.0" class="k-apl">REGRESO</text>
+    <text x="822" y="488.0" class="t-m">al primer Accept</text>
+  </g>
+  <text x="400.0" y="548" text-anchor="middle" class="t t-s t-m">Status-Server lleva Message-Authenticator y ningún servidor lo reenvía (RFC 5997).</text>
+</svg></div><figcaption><b>Status-Server: saber quién está vivo sin gastar clientes.</b> Tres participantes: <code>BNG-NORTE-1</code>, <code>radius-1</code> y <code>radius-2</code>; el tiempo corre hacia abajo. ① Cada 6 segundos el BNG manda un Status-Server a cada servidor y ② los dos contestan Access-Accept. ③ <code>radius-1</code> se cae: el siguiente Status-Server queda sin respuesta, y el que sigue también. ④ El BNG lo marca como caído y ⑤ los pedidos de los clientes van a <code>radius-2</code> sin esperar. ⑥ El BNG sigue mandando Status-Server a <code>radius-1</code>, nunca un pedido real. ⑦ Cuando <code>radius-1</code> vuelve y contesta, el BNG le devuelve su parte de la carga. A la derecha, el tiempo de cada fase.</figcaption></figure><div class="prose"><p>No todos los BNG del mercado mandan Status-Server, y la norma pide que venga apagado por omisión: hay que encenderlo en cada equipo. Del lado del servidor, contestarlo bien es más que «el proceso está vivo»: un servidor sin conexión a la base no puede autenticar a nadie y no debería contestar. Uno que dice «estoy vivo» y después no contesta los pedidos es peor que uno caído.</p></div><div class="lab" id="13-lab-2"><div class="lab-title"><span class="tag">Laboratorio</span><h3>Se cae un servidor</h3></div><p class="hint"><code>radius-1</code> se cae a los 20 segundos y vuelve cuando tú digas. Elige la carga (una madrugada tranquila, un día normal o una tormenta) y mira, en la línea de tiempo, a qué servidor manda el BNG cada pedido y cuántos se pierden o esperan 6 segundos, con y sin Status-Server. Mueve cada cuánto se manda el Status-Server y el tiempo que el BNG deja marcado como caído a un servidor.</p><style>
+[id="13-lab-2"] .a13b-op{display:flex;flex-wrap:wrap;gap:6px 14px;margin:.4rem 0;align-items:center}
+[id="13-lab-2"] .a13b-op label{display:flex;gap:6px;align-items:center;font:600 .85rem var(--f-display);color:var(--ink);cursor:pointer}
+[id="13-lab-2"] .btns button[aria-pressed="true"]{background:var(--accent);color:var(--card);border-color:var(--accent)}
+[id="13-lab-2"] svg{min-width:540px;width:100%;height:auto;display:block;background:var(--card);border-radius:8px;font-family:var(--f-display)}
+[id="13-lab-2"] svg .tx{fill:var(--muted);font-size:12px}
+[id="13-lab-2"] svg .tb{fill:var(--ink);font-size:13px;font-weight:700}
+[id="13-lab-2"] svg .eje{stroke:var(--line);stroke-width:1}
+[id="13-lab-2"] svg .caido{fill:var(--grid)}
+[id="13-lab-2"] svg .ok1{fill:var(--good)}
+[id="13-lab-2"] svg .ok2{fill:var(--accent)}
+[id="13-lab-2"] svg .perd{fill:var(--warm)}
+[id="13-lab-2"] svg .ssok{fill:var(--good)}
+[id="13-lab-2"] svg .ssno{stroke:var(--warm);stroke-width:2}
+</style>
+<div class="btns" role="group" aria-label="Carga">
+  <button type="button" data-c="0.1" aria-pressed="false">Madrugada tranquila (1 pedido cada 10 s)</button>
+  <button type="button" data-c="20" aria-pressed="true">Día normal (20 por segundo)</button>
+  <button type="button" data-c="500" aria-pressed="false">Tormenta (500 por segundo)</button>
+</div>
+<div class="a13b-op"><label><input type="checkbox" id="a13b-ss"> El BNG manda Status-Server (RFC 5997)</label></div>
+<div class="ctls">
+  <label class="ctl">Status-Server cada <output id="a13b-wv">6 s</output><input type="range" id="a13b-w" min="2" max="30" step="1" value="6" aria-label="Intervalo entre Status-Server en segundos"></label>
+  <label class="ctl">Tiempo marcado como caído <output id="a13b-dv">60 s</output><input type="range" id="a13b-d" min="10" max="120" step="10" value="60" aria-label="Tiempo que el BNG deja marcado como caído a un servidor"></label>
+  <label class="ctl">radius-1 vuelve a los <output id="a13b-vv">200 s</output><input type="range" id="a13b-v" min="60" max="280" step="10" value="200" aria-label="Segundo en que radius-1 vuelve a funcionar"></label>
+</div>
+<div class="lab-desliza" style="overflow-x:auto"><svg id="a13b-g" viewBox="0 0 640 200" role="img" aria-label="Línea de tiempo de cinco minutos con los pedidos que el BNG manda a radius-1 y a radius-2, los pedidos perdidos y los Status-Server"></svg></div>
+<div class="readout texto" id="a13b-out" aria-live="polite"></div>
+<p class="hint">El BNG espera 3 s cada respuesta y repite una vez: sin Status-Server, descubre que un servidor está caído cuando un pedido real lleva 6 s sin respuesta, y vuelve a probarlo con pedidos reales cuando vence el tiempo marcado como caído. Con Status-Server, lo marca caído cuando dos Status-Server seguidos quedan 3 s sin respuesta (o antes, si un pedido real ya esperó 6 s) y lo vuelve a usar cuando contesta uno. radius-1 se cae a los 20 s.</p></div><div class="practica"><div class="practica-title"><span class="tag">En el navegador</span><h3>Lee lo que la norma pide a quien pregunta</h3></div><p>Vas a leer las secciones de la <a href="https://www.rfc-editor.org/rfc/rfc5997" target="_blank" rel="noopener">RFC 5997</a> que fijan cómo debe usar Status-Server un BNG o un proxy. Es una norma corta, informativa, en inglés.</p><ol class="steps"><li><span>Abre la <a href="https://www.rfc-editor.org/rfc/rfc5997" target="_blank" rel="noopener">RFC 5997</a> y busca la sección 2.1.1, <i>Recommendation against Access-Request</i>.</span></li><li><span>Ve a la sección 4.1, <i>Client Requirements</i>, y anota tres cosas: si Status-Server viene encendido por omisión, qué pasa con el identificador cuando un Status-Server no tiene respuesta (¿se retransmite?) y qué atributo es obligatorio.</span></li><li><span>En la misma sección, sigue el enlace a la <a href="https://www.rfc-editor.org/rfc/rfc5080" target="_blank" rel="noopener">RFC 5080</a>, sección 2.2.1, y lee cómo se decide cuándo mandar el siguiente paquete de vigilancia.</span></li><li><span>Vuelve a la sección 6 de la <a href="https://www.rfc-editor.org/rfc/rfc5997" target="_blank" rel="noopener">RFC 5997</a> y mira los ejemplos de paquetes.</span></li></ol><p><b>Qué observar:</b> que un Status-Server sin respuesta no se repite como un pedido común, sino que se manda uno nuevo con otro identificador; que debe llevar siempre <code>Message-Authenticator</code>, porque si no cualquiera podría falsificar respuestas y hacer creer que un servidor caído está vivo; y que la norma pide no crear usuarios de prueba. Compara eso con lo que hace el BNG de la sección anterior sin Status-Server: detectar la falla con clientes reales.</p></div></section>
+<section><h2>Si todo falla: rechazar a todos o dejar entrar con una regla de respaldo</h2><div class="prose"><p>Los dos servidores pueden caer a la vez: basta con que compartan algo que falle, como la base, la red o una versión con un error. Entonces el BNG no puede abrir sesiones nuevas, y qué hacer con los clientes que llegan es una decisión de negocio. El curso «BNG» presenta las dos opciones desde el equipo: nadie entra, o entran con un perfil de respaldo configurado en el BNG, por ejemplo <code>PLAN-200</code>.</p><p>Desde el software hay una tercera opción, que empieza antes: <b>reducir lo que tiene que estar vivo para autenticar.</b> El servidor RADIUS puede seguir contestando aunque la base principal esté caída, si tiene lo necesario más cerca.</p><ul><li><b>Las réplicas siguen leyendo.</b> Si cae la principal, las réplicas tienen los datos hasta el último segundo copiado. Las autenticaciones siguen; lo que se detiene son las órdenes del negocio, que esperan en la cola del servicio de órdenes.</li><li><b>Una copia local de último recurso.</b> Cada servidor RADIUS puede guardar en su propio disco una copia de la base, con la línea, el plan y el estado de cada cliente, y refrescarla cada pocos minutos. Si no llega a ninguna base, contesta con esa copia y lo anota. Un cliente cortado hace diez minutos podría entrar como activo; para el negocio, casi siempre es mejor que dejar afuera a toda una zona.</li><li><b>Degradar con criterio.</b> Si el servidor no puede leer el plan de un cliente pero sí sabe que la línea existe, puede aceptar con el plan básico y una marca en <code>Class</code>, la nota que el BNG devuelve en cada registro de contabilidad, para que el servicio de órdenes la corrija con un CoA cuando vuelva todo.</li></ul><p>Esa decisión no se improvisa la noche del problema: se aprueba antes con negocio y finanzas, se programa y se prueba con el simulador del capítulo <a href="15-probar-sin-clientes.html">Probar sin clientes reales</a>.</p></div><div class="caso"><b>Un caso real</b><p>Un operador FTTH de la región tenía dos servidores RADIUS en máquinas distintas, pero los dos leían la misma base de datos en un único servidor. Una madrugada, una tarea de mantenimiento de la base la bloqueó durante doce minutos. Los dos servidores RADIUS contestaban la vigilancia, así que los BNG no pasaron a ninguna regla de respaldo, pero no podían autenticar a nadie. Coincidió con el regreso de la luz en un barrio, que pasó la madrugada sin servicio. El operador hizo tres cambios: el servidor dejó de contestar la vigilancia cuando no llegaba a la base, agregó réplicas de lectura en otra máquina y una copia local de último recurso en cada servidor, y prohibió las tareas que bloquean la base fuera de una ventana de mantenimiento con aviso al NOC.</p></div></section>
+<section><h2>La contabilidad en cola, para que no compita con las autenticaciones</h2><div class="prose"><p>Queda la última pieza de la analogía: los postres. Un pedido de autenticación tiene que contestarse en milisegundos, porque hay un cliente esperando para navegar. Un registro de contabilidad no: el BNG necesita que el servidor confirme que lo recibió, pero guardarlo en la base puede esperar unos segundos o unos minutos sin que nadie lo note. El BNG reintenta hasta recibir el <b>Accounting-Response</b> (la confirmación), así que lo único urgente es contestar.</p><p>Por eso el diseño robusto separa los dos caminos. Cuando llega un registro de contabilidad, el servidor hace lo mínimo: lo valida, lo escribe en una <b>cola</b> (<i>queue</i>) duradera, contesta el Accounting-Response y sigue. Un proceso aparte, el <b>escritor por lotes</b> (<i>batch writer</i>), saca los registros de la cola de a cientos y los guarda en la base de contabilidad con una sola operación. Guardar quinientos registros juntos cuesta mucho menos que quinientas escrituras sueltas.</p></div><figure class="fig fig-flujo" id="13-diagrama-5"><div class="lienzo"><svg viewBox="0 0 960 540" style="min-width:760px" role="img" aria-label="Flujo de la contabilidad por su propio camino: el BNG manda el registro de inicio, el servidor lo escribe en una cola y contesta en menos de un milisegundo; cada segundo o cada 500 registros el escritor saca un lote de la cola, lo guarda en la base de contabilidad con una sola escritura y actualiza la tabla de sesiones vivas">
+  <defs>
+    <marker id="a135-apl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-apl)"/></marker>
+    <marker id="a135-tra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-tra)"/></marker>
+    <marker id="a135-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-red)"/></marker>
+    <marker id="a135-enl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-enl)"/></marker>
+    <marker id="a135-fis" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" style="fill:var(--c-fis)"/></marker>
+    <marker id="a135-gris" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" class="fl-muted"/></marker>
+  </defs>
+  <rect x="25.0" y="14" width="170" height="52" rx="10" class="caja"/>
+  <text x="110" y="36" text-anchor="middle" class="t t-b">BNG-NORTE-1</text>
+  <text x="110" y="54" text-anchor="middle" class="t t-s t-m">cliente RADIUS</text>
+  <line x1="110" y1="66" x2="110" y2="500" class="vida"/>
+  <rect x="235.0" y="14" width="170" height="52" rx="10" class="c-apl"/>
+  <text x="320" y="36" text-anchor="middle" class="t t-b">Servidor RADIUS</text>
+  <text x="320" y="54" text-anchor="middle" class="t t-s t-m">radius-1</text>
+  <line x1="320" y1="66" x2="320" y2="500" class="vida"/>
+  <rect x="450.0" y="14" width="140" height="52" rx="10" class="caja"/>
+  <text x="520" y="36" text-anchor="middle" class="t t-b">Cola</text>
+  <text x="520" y="54" text-anchor="middle" class="t t-s t-m">duradera</text>
+  <line x1="520" y1="66" x2="520" y2="500" class="vida"/>
+  <rect x="610.0" y="14" width="180" height="52" rx="10" class="caja"/>
+  <text x="700" y="36" text-anchor="middle" class="t t-b">Escritor por lotes</text>
+  <text x="700" y="54" text-anchor="middle" class="t t-s t-m">y base de contabilidad</text>
+  <line x1="700" y1="66" x2="700" y2="500" class="vida"/>
+  <line x1="110" y1="110" x2="318" y2="113" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a135-apl)"/>
+  <text x="122" y="103" text-anchor="start" class="t t-s">① Accounting-Request · inicio (Elena)</text>
+  <line x1="320" y1="150" x2="518" y2="153" class="ln " style="stroke-width:2.2" marker-end="url(#a135-gris)"/>
+  <text x="420.0" y="143" text-anchor="middle" class="t t-s">② valida y encola</text>
+  <line x1="320" y1="190" x2="112" y2="193" class="ln s-apl" style="stroke-width:2.2" marker-end="url(#a135-apl)"/>
+  <text x="215.0" y="183" text-anchor="middle" class="t t-s">③ Accounting-Response</text>
+  <line x1="110" y1="250" x2="318" y2="253" class="ln s-apl ln-d" style="stroke-width:2.2" marker-end="url(#a135-apl)"/>
+  <text x="122" y="243" text-anchor="start" class="t t-s">④ más registros: inicio, intermedios</text>
+  <line x1="320" y1="276" x2="518" y2="279" class="ln  ln-d" style="stroke-width:2.2" marker-end="url(#a135-gris)"/>
+  <text x="420.0" y="269" text-anchor="middle" class="t t-s">④ a la cola</text>
+  <line x1="320" y1="296" x2="112" y2="299" class="ln s-apl ln-d" style="stroke-width:2.2" marker-end="url(#a135-apl)"/>
+  <text x="215" y="289" text-anchor="middle" class="t t-s">④ respuesta en menos de 1 ms</text>
+  <line x1="700" y1="360" x2="522" y2="363" class="ln " style="stroke-width:2.2" marker-end="url(#a135-gris)"/>
+  <text x="610.0" y="353" text-anchor="middle" class="t t-s">⑤ saca un lote de 500</text>
+  <path d="M700 412 h40 v22 h-38" class="ln " style="stroke-width:2.2" marker-end="url(#a135-gris)"/>
+  <text x="748" y="427" class="t t-s">⑥ una escritura por lote</text>
+  <path d="M700 466 h40 v22 h-38" class="ln " style="stroke-width:2.2" marker-end="url(#a135-gris)"/>
+  <text x="748" y="481" class="t t-s">⑦ actualiza sesiones vivas</text>
+  <g class="t t-xs t-b">
+    <path d="M810 96v104" class="ln s-apl" style="stroke-width:3"/>
+    <text x="822" y="144.0" class="k-apl">ATENDER</text>
+    <text x="822" y="158.0" class="t-m">el BNG espera</text>
+    <text x="822" y="171.0" class="t-m">milisegundos</text>
+    <path d="M810 236v70" class="ln s-apl" style="stroke-width:3"/>
+    <text x="822" y="267.0" class="k-apl">SIGUEN LLEGANDO</text>
+    <text x="822" y="281.0" class="t-m">la cola absorbe</text>
+    <text x="822" y="294.0" class="t-m">el pico</text>
+    <path d="M810 346v154" class="ln s-tra" style="stroke-width:3"/>
+    <text x="822" y="419.0" class="k-tra">GUARDAR</text>
+    <text x="822" y="433.0" class="t-m">1 lote por segundo</text>
+    <text x="822" y="446.0" class="t-m">en vez de 500 escrituras</text>
+  </g>
+  <text x="400.0" y="528" text-anchor="middle" class="t t-s t-m">Lo urgente es contestar; guardar puede esperar unos segundos.</text>
+</svg></div><figcaption><b>La contabilidad, por su propio camino.</b> Cuatro participantes: el BNG, el servidor RADIUS, la cola y el escritor por lotes con la base de contabilidad; el tiempo corre hacia abajo. ① El BNG manda el registro de inicio de la sesión de Elena. ② El servidor lo valida y lo escribe en la cola, en menos de un milisegundo, y ③ contesta el Accounting-Response. ④ Mientras tanto siguen llegando registros. ⑤ Cada segundo, o cada 500 registros, el escritor saca un lote de la cola y ⑥ lo guarda en la base con una sola escritura; ⑦ también actualiza la tabla de sesiones vivas. A la derecha, el tiempo de cada fase: el BNG espera milisegundos; la base recibe un lote por segundo en lugar de quinientas escrituras.</figcaption></figure><div class="prose"><p>La cola tiene que ser <b>duradera</b> (<i>durable</i>): un archivo en disco que se escribe antes de contestar, o un sistema de colas del mercado, como RabbitMQ, Kafka o Redis con persistencia. Una lista en la memoria del proceso no sirve: si el servidor cae, el BNG ya recibió la confirmación y no repetirá el registro.</p><p>Hay un costo que conviene ver: la <b>tabla de sesiones vivas</b> (<i>live sessions table</i>), la que dice en qué BNG está cada cliente y que el servicio de órdenes usa para saber adónde mandar un CoA, ahora se actualiza con unos segundos de atraso. Si en ese segundo llega un corte, el servicio de órdenes podría no encontrar la sesión recién abierta. La reconciliación del capítulo <a href="08-el-servicio-de-ordenes.html">El servicio de órdenes</a> es la red que atrapa esos casos, y un número a vigilar en el tablero del capítulo <a href="16-operar-y-elegir.html">Operar y elegir</a> es justamente cuántos registros esperan en la cola.</p><p>Con la caché, las réplicas, la detección de duplicados, el descarte de lo viejo, el límite de los BNG y la contabilidad en su cola, el tiempo de respuesta de RADIUS no pasa de unos milisegundos aun en el pico, y a la una y diecinueve la zona norte vuelve a tener las sesiones de antes del apagón. Ramiro ve la curva subir sin un escalón y vuelve a dormir.</p><p>La regla con la que cierra este capítulo: <b>el servidor RADIUS se dimensiona para el minuto en que vuelve la luz, y la base de datos es lo primero que se protege.</b></p></div><div class="quiz"><h3>Pruébate</h3><details><summary>Con cien mil sesiones y un aviso intermedio cada 900 segundos, ¿cuántos registros de contabilidad por segundo recibe el servidor en un día normal?</summary><p>Unos 111 (100.000 ÷ 900), todo el día, aunque nadie abra sesiones nuevas.</p></details><details><summary>¿Por qué un servidor RADIUS que tarda más de 3 segundos en contestar recibe más pedidos, y no menos?</summary><p>Porque el BNG repite el pedido a los 3 segundos y el equipo de la casa repite el suyo a los 4; cada repetición entra a la fila, y el servidor gasta trabajo en pedidos que ya nadie espera.</p></details><details><summary>¿Qué problema trae leer de una réplica y cómo lo evita el servicio de órdenes?</summary><p>La demora de réplica: la réplica puede tener por unos instantes el estado viejo de un cliente. El servicio de órdenes escribe primero la base y después manda el CoA, y para los casos que no admiten demora se lee de la principal.</p></details><details><summary>¿Por qué es mejor descartar en silencio un pedido viejo que contestar un Access-Reject cuando el servidor está saturado?</summary><p>Porque el rechazo es definitivo y algunos equipos esperan mucho antes de volver a intentar, mientras que un pedido sin respuesta se reintenta en segundos y encuentra una fila más corta.</p></details><details><summary>¿Qué ventajas tiene Status-Server sobre un usuario de prueba para saber si un servidor está vivo?</summary><p>No necesita una cuenta falsa en la base, no se confunde con rechazos reales, lleva firma obligatoria, ningún proxy lo reenvía y permite volver a probar un servidor caído sin gastar pedidos de clientes.</p></details><details><summary>¿Por qué la cola de contabilidad tiene que ser duradera?</summary><p>Porque el servidor ya contestó el Accounting-Response al BNG, que no va a repetir el registro; si la cola vive solo en memoria y el servidor cae, esas sesiones se pierden.</p></details></div><div class="investiga"><h3>Para investigar</h3><p class="hint">Estas preguntas no se responden en el capítulo: búscalas por tu cuenta.</p><ol><li>¿Qué es la teoría de colas y qué dice la ley de Little sobre la relación entre la fila, el caudal y la espera?<small>Pista: busca «ley de Little L = λW».</small></li><li>¿Cómo funciona la replicación de PostgreSQL o MySQL por debajo, y qué diferencia hay entre replicación sincrónica y asincrónica?<small>Pista: busca «streaming replication synchronous asynchronous».</small></li><li>¿Qué es el retroceso exponencial con <i>jitter</i> completo y por qué los servicios en la nube lo recomiendan para los reintentos?<small>Pista: busca «exponential backoff full jitter».</small></li><li>¿Qué es un disyuntor (<i>circuit breaker</i>) en el diseño de software y en qué se parece a marcar un servidor como caído?<small>Pista: busca «circuit breaker pattern».</small></li><li>¿Cómo se usa <i>anycast</i> para repartir servicios como DNS entre varios sitios, y por qué es menos común con RADIUS?<small>Pista: busca «anycast DNS RADIUS stateful UDP».</small></li></ol></div><div class="vids"><span>Para saber más</span><a class="vid" href="https://www.rfc-editor.org/rfc/rfc5997" target="_blank" rel="noopener">RFC 5997: Use of Status-Server Packets in RADIUS (inglés) <small>norma</small></a><a class="vid" href="https://www.rfc-editor.org/rfc/rfc5080" target="_blank" rel="noopener">RFC 5080: Common RADIUS Implementation Issues and Suggested Fixes (inglés) <small>norma (reintentos, duplicados y vigilancia)</small></a><a class="vid" href="https://aaramirez.github.io/bng/10-escala-y-alta-disponibilidad.html" target="_blank" rel="noopener">Escala y alta disponibilidad, del curso BNG <small>lectura (la tormenta desde la red)</small></a><a class="vid" href="https://sre.google/sre-book/handling-overload/" target="_blank" rel="noopener">Handling Overload, del libro de SRE de Google (inglés) <small>lectura</small></a><a class="vid" href="https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/" target="_blank" rel="noopener">Timeouts, retries and backoff with jitter (Amazon Builders' Library, inglés) <small>lectura</small></a></div></section>
+<label class="got"><input type="checkbox" id="got"> Lo tengo claro</label>
+<nav class="pager" id="pager" aria-label="Capítulo anterior y siguiente"></nav>
+</main>
+</div>
+<footer><span>Generado, editado y curado por <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">Alexander A. Ramírez M.</a></span><span>El contenido se comparte bajo la licencia <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.es" target="_blank" rel="noopener">CC BY-SA 4.0, Atribución/Reconocimiento-CompartirIgual 4.0 Internacional</a>.</span><span>© 2002–<span data-anio>2026</span> Alexander A. Ramírez M. · <a href="https://www.linkedin.com/in/alexander-ramirez-morales/" target="_blank" rel="noopener">LinkedIn</a> · <a href="https://github.com/aaramirez" target="_blank" rel="noopener">GitHub</a></span><script>document.querySelectorAll('[data-anio]').forEach(function (e) { e.textContent = new Date().getFullYear(); });</script></footer>
+</div>
+<script src="assets/lab.js"></script>
+<script>
+(function(){
+  const {$}=window.Lab;
+  const N=20000, T=600, BASE=111, CPU=2000, LIM=600;
+  const f=(x,d)=>{const s=(+x).toFixed(d||0).split('.');s[0]=s[0].replace(/\B(?=(\d{3})+(?!\d))/g,'.');return s[1]&&+s[1]?s[0]+','+s[1].replace(/0+$/,''):s[0];};
+  function rng(seed){let s=seed>>>0;return()=>{s=(s*1664525+1013904223)>>>0;return s/4294967296;};}
+  function simular(o){
+    const r=rng(7), q=o.cache?0.6:3;
+    const intentos=Array.from({length:T+70},()=>[]);
+    const k=new Uint8Array(N);
+    for(let i=0;i<N;i++){const t=60+r()*40+r()*o.j;const s=Math.floor(t);if(s<intentos.length)intentos[s].push(i);}
+    const dup=new Float64Array(T+80), con=new Float64Array(T+80);
+    const llegan=[],utiles=[],capac=[],lat=[];
+    let Q=0, conectados=0, totalRad=0, desperd=0, procesados=0, latMax=0, t95=null, prevCon=0;
+    for(let s=0;s<T;s++){
+      const acct=o.acct?0:(BASE+prevCon);
+      const C=Math.max(20,Math.min(CPU,(o.db-acct)/q));
+      Q+=dup[s]; let entran=dup[s]; let adm=0;
+      const lista=intentos[s];
+      for(let n=0;n<lista.length;n++){
+        const i=lista[n]; const P=Math.min(64,4*Math.pow(2,k[i]));
+        const reintenta=()=>{const t2=s+P*(0.9+0.2*r());k[i]=Math.min(5,k[i]+1);const s2=Math.floor(t2);if(s2<intentos.length)intentos[s2].push(i);};
+        if(o.lim&&adm>=LIM){reintenta();continue;}
+        adm++; const w=Q/C;
+        if(o.lim&&w>3){reintenta();continue;}
+        Q+=1; entran++;
+        if(w<=Math.min(P,6)){const sc=Math.floor(s+w);if(sc<con.length)con[sc]++;}
+        else{reintenta(); if(w>3){const sd=s+3;if(sd<dup.length)dup[sd]++;}}
+      }
+      const proc=Math.min(Q,C); Q-=proc; procesados+=proc;
+      const u=con[s]; conectados+=u; prevCon=u; desperd+=Math.max(0,proc-u); totalRad+=entran;
+      const w=Q/C; latMax=Math.max(latMax,w);
+      llegan.push(entran); utiles.push(u); capac.push(C); lat.push(w);
+      if(t95===null&&conectados>=0.95*N)t95=s;
+      utiles.pct=utiles.pct||[]; utiles.pct.push(conectados/N);
+    }
+    return {llegan,utiles,capac,lat,pct:utiles.pct,conectados,totalRad,desperd,procesados,latMax,t95};
+  }
+  function dibujar(R){
+    const X=t=>50+t/T*540, maxY=Math.max(800,...R.llegan.slice(40))*1.08;
+    const Y=v=>230-Math.min(v,maxY)/maxY*200, Yp=p=>230-p*200;
+    let h='';
+    for(let m=0;m<=10;m+=2){h+='<line x1="'+X(m*60)+'" y1="30" x2="'+X(m*60)+'" y2="230" class="rej"/><text x="'+X(m*60)+'" y="248" text-anchor="middle" class="tx">'+m+' min</text>';}
+    const paso=maxY>4000?1000:maxY>2000?500:200;
+    for(let v=0;v<=maxY;v+=paso){h+='<text x="44" y="'+(Y(v)+4)+'" text-anchor="end" class="tx">'+f(v)+'</text>';}
+    [0,0.5,1].forEach(p=>{h+='<text x="596" y="'+(Yp(p)+4)+'" class="tx">'+f(p*100)+' %</text>';});
+    h+='<line x1="50" y1="230" x2="590" y2="230" class="eje"/><line x1="50" y1="30" x2="50" y2="230" class="eje"/>';
+    const pl=(arr,cls,fy)=>'<polyline class="'+cls+'" points="'+arr.map((v,t)=>X(t).toFixed(1)+','+fy(v).toFixed(1)).join(' ')+'"/>';
+    h+=pl(R.capac,'cap',Y)+pl(R.llegan,'llegan',Y)+pl(R.utiles,'utiles',Y)+pl(R.pct,'conec',Yp);
+    if(R.t95!==null)h+='<line x1="'+X(R.t95)+'" y1="30" x2="'+X(R.t95)+'" y2="230" class="m95"/><text x="'+(X(R.t95)+4)+'" y="44" class="tx">95 %</text>';
+    h+='<text x="50" y="18" class="tx">pedidos por segundo · desde que vuelve la luz</text>';
+    $('#a13a-g').innerHTML=h;
+  }
+  function calc(){
+    const o={cache:$('#a13a-cache').checked,lim:$('#a13a-lim').checked,acct:$('#a13a-acct').checked,j:+$('#a13a-j').value,db:+$('#a13a-d').value};
+    $('#a13a-jv').textContent=o.j?'0 a '+o.j+' s':'sin retraso';
+    $('#a13a-dv').textContent=f(o.db)+' consultas/s';
+    const R=simular(o); dibujar(R);
+    const amp=R.totalRad/N, desp=R.procesados?R.desperd/R.procesados:0;
+    const ok=R.t95!==null&&R.t95<=180;
+    $('#a13a-out').innerHTML=
+      '<span class="'+(ok?'big':'warn')+'">'+(R.t95!==null?'El 95 % navega a los '+(R.t95<120?f(R.t95)+' s':f(R.t95/60,1)+' min')+' de volver la luz':'A los 10 minutos solo navega el '+f(R.conectados/N*100)+' %')+'</span>'+
+      '<span>Pedidos que llegaron a RADIUS: '+f(R.totalRad)+', '+(amp<1.05?'uno por casa':'unos '+f(amp,1)+' por casa')+'. Trabajo tirado en respuestas que nadie esperaba: '+f(desp*100)+' %.</span>'+
+      '<span>Peor espera en la fila del servidor: '+(R.latMax<0.01?'menos de 10 ms':f(R.latMax,1)+' s')+(R.latMax>3?' (más que la paciencia del BNG: 3 s)':'')+'.</span>'+
+      '<span>'+(R.latMax>3&&!o.lim?'Sin límites, la fila supera los 3 s: el BNG y los equipos repiten, y cada repetición alarga la fila.':ok?'Con esta combinación el servidor contesta a tiempo casi todo lo que le llega.':'Todavía hay fila o descartes: prueba otra defensa o más capacidad de base.')+'</span>';
+  }
+  ['#a13a-cache','#a13a-lim','#a13a-acct'].forEach(s=>$(s).addEventListener('change',calc));
+  ['#a13a-j','#a13a-d'].forEach(s=>$(s).addEventListener('input',calc));
+  calc();
+})();
+</script>
+<script>
+(function(){
+  const {$}=window.Lab, root=document.querySelector('[id="13-lab-2"]');
+  const T=300, CAE=20, TO=3; const f=(x,d)=>{const s=(+x).toFixed(d||0).split('.');s[0]=s[0].replace(/\B(?=(\d{3})+(?!\d))/g,'.');return s[1]&&+s[1]?s[0]+','+s[1].replace(/0+$/,''):s[0];};
+  let carga=20;
+  function simular(o){
+    const vivo1=t=>t<CAE||t>=o.v;
+    const seg=[]; let perd=0, pruebas=0, regreso=null, ss=[], ssEnv=0;
+    // instante en que el BNG cree que radius-1 está caído (intervalos)
+    const paso=1/o.c, llegadas=[]; for(let t=paso/2;t<T;t+=paso)llegadas.push(t);
+    let estado='vivo', hasta=0, detectaDesde=null, ventanaFin=null;
+    // Status-Server
+    let sst=[]; if(o.ss){for(let t=1.5;t<T;t+=o.w){sst.push(t);ssEnv+=2;}}
+    let ssCaidoEn=null, ssVuelveEn=null;
+    if(o.ss){
+      for(const t of sst){const r=vivo1(t); ss.push({t,r});}
+      const fallos=ss.filter(s=>s.t>=CAE&&!s.r); ssCaidoEn=fallos.length>1?fallos[1].t+TO:null; const pr=llegadas.find(t=>t>=CAE&&t<o.v); if(pr!==undefined&&(ssCaidoEn===null||pr+2*TO<ssCaidoEn))ssCaidoEn=pr+2*TO;
+      const vu=ss.find(s=>s.t>=o.v&&s.r); ssVuelveEn=vu?vu.t:null;
+    }
+    const usar=[];
+    for(const t of llegadas){
+      let srv, ok=true;
+      if(o.ss){
+        const marcado=ssCaidoEn!==null&&t>=ssCaidoEn&&(ssVuelveEn===null||t<ssVuelveEn);
+        if(marcado)srv=2; else {srv=1; ok=vivo1(t);}
+        if(ssVuelveEn!==null&&t>=ssVuelveEn&&regreso===null)regreso=ssVuelveEn;
+      } else {
+        if(estado==='caido'&&t>=hasta){estado='vivo';}
+        if(estado==='vivo'){
+          srv=1; ok=vivo1(t);
+          if(!ok){
+            if(ventanaFin===null){ventanaFin=t+2*TO;pruebas++;}
+            if(t>=ventanaFin){estado='caido';hasta=ventanaFin+o.d;ventanaFin=null;srv=2;ok=true;}
+          } else {
+            if(t>=o.v&&regreso===null)regreso=t;
+            ventanaFin=null;
+          }
+        } else srv=2;
+      }
+      if(!ok)perd++;
+      usar.push({t,srv,ok});
+    }
+    return {usar,perd,pruebas,regreso,ss,ssEnv,ssCaidoEn};
+  }
+  function dibujar(R,o){
+    const X=t=>70+t/T*550; let h='';
+    h+='<text x="8" y="58" class="tb">radius-1</text><text x="8" y="118" class="tb">radius-2</text>';
+    h+='<rect x="'+X(CAE)+'" y="38" width="'+(X(o.v)-X(CAE))+'" height="32" class="caido"/><text x="'+((X(CAE)+X(o.v))/2)+'" y="32" text-anchor="middle" class="tx">radius-1 caído</text>';
+    // agrupa los pedidos en franjas de 1 s
+    const cel={};
+    R.usar.forEach(u=>{const k=Math.floor(u.t)+'|'+u.srv;const c=cel[k]||(cel[k]={ok:0,no:0});u.ok?c.ok++:c.no++;});
+    Object.keys(cel).forEach(k=>{const [s,srv]=k.split('|').map(Number),c=cel[k];const y=srv===1?44:104;
+      const cls=c.no?'perd':(srv===1?'ok1':'ok2');h+='<rect x="'+X(s).toFixed(1)+'" y="'+y+'" width="'+Math.max(1.4,X(s+1)-X(s)).toFixed(1)+'" height="20" class="'+cls+'"/>';});
+    R.ss.forEach(s=>{const x=X(s.t);if(s.r)h+='<circle cx="'+x.toFixed(1)+'" cy="80" r="3" class="ssok"/>';else h+='<path d="M'+(x-3)+' 77l6 6M'+(x+3)+' 77l-6 6" class="ssno"/>';});
+    if(R.ss.length)h+='<text x="8" y="84" class="tx">Status-Server</text>';
+    h+='<line x1="70" y1="140" x2="620" y2="140" class="eje"/>';
+    for(let s=0;s<=300;s+=60)h+='<line x1="'+X(s)+'" y1="140" x2="'+X(s)+'" y2="146" class="eje"/><text x="'+X(s)+'" y="160" text-anchor="middle" class="tx">'+s+' s</text>';
+    h+='<rect x="70" y="174" width="12" height="10" class="ok1"/><text x="88" y="183" class="tx">contestado por radius-1</text><rect x="250" y="174" width="12" height="10" class="ok2"/><text x="268" y="183" class="tx">contestado por radius-2</text><rect x="430" y="174" width="12" height="10" class="perd"/><text x="448" y="183" class="tx">perdido o 6 s de espera</text>';
+    $('#a13b-g').innerHTML=h;
+  }
+  function calc(){
+    const o={c:carga,ss:$('#a13b-ss').checked,w:+$('#a13b-w').value,d:+$('#a13b-d').value,v:+$('#a13b-v').value};
+    $('#a13b-wv').textContent=o.w+' s';$('#a13b-dv').textContent=o.d+' s';$('#a13b-vv').textContent=o.v+' s';
+    $('#a13b-w').disabled=!o.ss; $('#a13b-d').disabled=o.ss;
+    const R=simular(o); dibujar(R,o);
+    const out=[];
+    out.push('<span class="'+(R.perd?'warn':'big')+'">'+f(R.perd)+' pedidos de clientes perdidos o con 6 s de espera</span>');
+    if(o.ss){
+      out.push('<span>El BNG supo que radius-1 estaba caído a los '+(R.ssCaidoEn!==null?f(R.ssCaidoEn,1):'—')+' s sin gastar ningún cliente en volver a probarlo. Costo: '+f(R.ssEnv)+' Status-Server en cinco minutos (dos por cada intervalo, uno a cada servidor).</span>');
+    } else {
+      out.push('<span>El BNG probó radius-1 con pedidos reales '+R.pruebas+' '+(R.pruebas===1?'vez':'veces')+'. Cada prueba fallida cuesta 6 s de pedidos de esa carga.</span>');
+    }
+    out.push('<span>radius-1 volvió a los '+o.v+' s; el BNG volvió a usarlo '+(R.regreso!==null?'a los '+f(R.regreso,1)+' s':'después de los cinco minutos')+'.</span>');
+    if(carga<1&&!o.ss)out.push('<span>De madrugada, sin Status-Server, nadie se entera de la caída hasta que un cliente la sufre.</span>');
+    $('#a13b-out').innerHTML=out.join('');
+  }
+  root.querySelectorAll('.btns button').forEach(b=>b.addEventListener('click',()=>{root.querySelectorAll('.btns button').forEach(x=>x.setAttribute('aria-pressed',x===b?'true':'false'));carga=+b.dataset.c;calc();}));
+  $('#a13b-ss').addEventListener('change',calc);
+  ['#a13b-w','#a13b-d','#a13b-v'].forEach(s=>$(s).addEventListener('input',calc));
+  calc();
+})();
+</script>
+</body>
+</html>

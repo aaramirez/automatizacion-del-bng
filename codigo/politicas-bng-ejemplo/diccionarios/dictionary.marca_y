@@ -1,0 +1,16 @@
+# Marca Y (inventada): la de BNG-SUR-1.
+# Su número de empresa, 4000000001, es FICTICIO: la IANA no lo asignó a nadie
+# (los números asignados no pasan de unos pocos cientos de miles).
+#
+# La marca Y no tiene perfiles con nombre para la velocidad: espera las
+# velocidades escritas en kbps, y el portal cautivo se arma con un filtro
+# por nombre más una dirección de redirección.
+
+VENDOR		Marca-Y		4000000001
+BEGIN-VENDOR	Marca-Y
+ATTRIBUTE	Y-Tasa-Bajada-Kbps		10	integer	# velocidad hacia la casa
+ATTRIBUTE	Y-Tasa-Subida-Kbps		11	integer	# velocidad desde la casa
+ATTRIBUTE	Y-Filtro-Entrada		12	string	# nombre de una lista de acceso del BNG
+ATTRIBUTE	Y-URL-Redireccion		13	string	# portal cautivo (solo si hay filtro)
+ATTRIBUTE	Y-Nombre-Servicio		14	string	# etiqueta para la contabilidad
+END-VENDOR	Marca-Y

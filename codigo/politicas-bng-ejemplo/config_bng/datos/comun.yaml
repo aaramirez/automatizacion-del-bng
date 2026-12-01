@@ -1,0 +1,40 @@
+# Lo que comparten todos los BNG de Fibra Ejemplo. Cada BNG lo completa (o lo
+# reemplaza) en su propio archivo. Dueña de estos datos: Noelia (ingeniería de red).
+# Lo que NO va aquí: secretos (están en la bóveda; en el código de ejemplo,
+# secretos.yaml) y nada de cada cliente (eso vive en RADIUS).
+
+perfil:
+  - nombre: PLAN-200
+    bajada-kbps: 200000
+    subida-kbps: 100000
+  - nombre: PLAN-500
+    bajada-kbps: 500000
+    subida-kbps: 250000
+  - nombre: PLAN-1000
+    bajada-kbps: 1000000
+    subida-kbps: 500000
+  - nombre: SUSPENDIDO          # 1 Mbps y solo el portal de pago
+    bajada-kbps: 1000
+    subida-kbps: 1000
+    portal: true
+
+radius:
+  interim: 900
+  exigir-message-authenticator: true
+  servidor:
+    - nombre: radius-1
+      direccion: 127.0.0.1
+      auth: 1812
+      acct: 1813
+      prioridad: 1
+    - nombre: radius-2
+      direccion: 127.0.0.1
+      auth: 1822
+      acct: 1823
+      prioridad: 2
+  coa:
+    cliente-permitido:
+      - 127.0.0.1             # el servicio de órdenes (en producción, su dirección en la red de gestión)
+
+cgnat:
+  puertos-por-cliente: 2048
