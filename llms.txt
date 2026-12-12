@@ -1,0 +1,42 @@
+# Automatizar el BNG: RADIUS, políticas y configuración como código
+
+> Cómo se construye el software que gestiona los BNG de un operador: el servidor RADIUS y su base de suscriptores, los atributos de cada fabricante, el servicio que convierte las órdenes del negocio en RADIUS y CoA, la contabilidad, la configuración del BNG como código con plantillas, NETCONF y gNMI, y la escala, la seguridad, las pruebas y la operación de todo eso.
+
+Curso visual e interactivo de Alexander A. Ramírez M., con licencia CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/deed.es). Sitio: https://aaramirez.github.io/automatizacion-del-bng/
+
+Cada página tiene su versión en Markdown (el mismo nombre con .md). El curso entero en un solo archivo: https://aaramirez.github.io/automatizacion-del-bng/curso-completo.md
+
+## Tabla de contenido
+
+- [Tabla de contenido](https://aaramirez.github.io/automatizacion-del-bng/temario.md)
+
+## Parte 1 · El mapa
+
+- [01. Lo que cambia y lo que no](https://aaramirez.github.io/automatizacion-del-bng/01-lo-que-cambia-y-lo-que-no.md)
+- [02. El recorrido de una orden](https://aaramirez.github.io/automatizacion-del-bng/02-el-recorrido-de-una-orden.md)
+
+## Parte 2 · El servidor RADIUS
+
+- [03. Un servidor para el BNG](https://aaramirez.github.io/automatizacion-del-bng/03-radius-en-bytes.md)
+- [04. Diccionarios y VSA](https://aaramirez.github.io/automatizacion-del-bng/04-diccionarios-y-vsa.md)
+- [05. El modelo del suscriptor](https://aaramirez.github.io/automatizacion-del-bng/05-el-modelo-del-suscriptor.md)
+- [06. FreeRADIUS por dentro](https://aaramirez.github.io/automatizacion-del-bng/06-freeradius-por-dentro.md)
+
+## Parte 3 · Cambiar sesiones en caliente
+
+- [07. CoA desde el código](https://aaramirez.github.io/automatizacion-del-bng/07-coa-desde-el-codigo.md)
+- [08. El servicio de órdenes](https://aaramirez.github.io/automatizacion-del-bng/08-el-servicio-de-ordenes.md)
+- [09. Contabilidad y registros](https://aaramirez.github.io/automatizacion-del-bng/09-contabilidad-y-registros.md)
+
+## Parte 4 · La configuración del BNG como código
+
+- [10. Plantillas y fuente de verdad](https://aaramirez.github.io/automatizacion-del-bng/10-plantillas-y-fuente-de-verdad.md)
+- [11. Hablarle al BNG](https://aaramirez.github.io/automatizacion-del-bng/11-hablarle-al-bng.md)
+- [12. Desplegar sin cortar](https://aaramirez.github.io/automatizacion-del-bng/12-desplegar-sin-cortar.md)
+
+## Parte 5 · Escala, seguridad y operación
+
+- [13. Escala y redundancia](https://aaramirez.github.io/automatizacion-del-bng/13-cuando-vuelve-la-luz.md)
+- [14. Seguridad](https://aaramirez.github.io/automatizacion-del-bng/14-seguridad.md)
+- [15. Probar sin clientes](https://aaramirez.github.io/automatizacion-del-bng/15-probar-sin-clientes.md)
+- [16. Operar y elegir](https://aaramirez.github.io/automatizacion-del-bng/16-operar-y-elegir.md)
